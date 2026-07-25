@@ -151,27 +151,27 @@ func GetLowStock(app core.App, locationId string) ([]LowStockItem, error) {
 }
 
 func NextBillNumber(app core.App) (string, error) {
-	type countResult struct {
-		Count int `db:"count"`
+	type maxResult struct {
+		Max int `db:"max"`
 	}
-	var r countResult
+	var r maxResult
 	if err := app.DB().
-		NewQuery("SELECT COUNT(*) AS count FROM bills").
+		NewQuery("SELECT COALESCE(MAX(CAST(SUBSTR(bill_number, 5) AS INTEGER)), 0) AS max FROM bills").
 		One(&r); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("INV-%04d", r.Count+1), nil
+	return fmt.Sprintf("INV-%04d", r.Max+1), nil
 }
 
 func NextTransferNumber(app core.App) (string, error) {
-	type countResult struct {
-		Count int `db:"count"`
+	type maxResult struct {
+		Max int `db:"max"`
 	}
-	var r countResult
+	var r maxResult
 	if err := app.DB().
-		NewQuery("SELECT COUNT(*) AS count FROM stock_transfers").
+		NewQuery("SELECT COALESCE(MAX(CAST(SUBSTR(transfer_number, 5) AS INTEGER)), 0) AS max FROM stock_transfers").
 		One(&r); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("TRF-%04d", r.Count+1), nil
+	return fmt.Sprintf("TRF-%04d", r.Max+1), nil
 }

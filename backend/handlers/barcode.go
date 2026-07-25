@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/aadhii-yz/PocketLedger/backend/services"
 	"github.com/pocketbase/pocketbase/core"
@@ -50,15 +51,31 @@ func GenerateBarcode(app core.App) func(*core.RequestEvent) error {
 		}
 		barcodeValue := body.Value
 		if barcodeValue == "" {
-			var maxBarcode int
-			if err := app.DB().NewQuery("SELECT COALESCE(MAX(CAST(barcode AS INTEGER)), 0) FROM products WHERE barcode != ''").Row(&maxBarcode); err != nil {
-				return e.JSON(http.StatusInternalServerError, map[string]string{"message": "failed to get max barcode"})
+			// Retry loop: handles barcode unique-constraint collisions under concurrency.
+			maxRetries := 5
+			for retry := 0; retry < maxRetries; retry++ {
+				var maxBarcode int
+				if err := app.DB().NewQuery("SELECT COALESCE(MAX(CAST(barcode AS INTEGER)), 0) FROM products WHERE barcode != ''").Row(&maxBarcode); err != nil {
+					return e.JSON(http.StatusInternalServerError, map[string]string{"message": "failed to get max barcode"})
+				}
+				barcodeValue = fmt.Sprintf("%010d", maxBarcode+1)
+				product.Set("barcode", barcodeValue)
+				if err := app.Save(product); err != nil {
+					if strings.Contains(err.Error(), "idx_products_barcode") || strings.Contains(err.Error(), "UNIQUE constraint") {
+						continue
+					}
+					return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+				}
+				break // success
 			}
-			barcodeValue = fmt.Sprintf("%010d", maxBarcode+1)
-		}
-		product.Set("barcode", barcodeValue)
-		if err := app.Save(product); err != nil {
-			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+			if barcodeValue == "" {
+				return e.JSON(http.StatusInternalServerError, map[string]string{"message": "failed to generate unique barcode after retries"})
+			}
+		} else {
+			product.Set("barcode", barcodeValue)
+			if err := app.Save(product); err != nil {
+				return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+			}
 		}
 		return e.JSON(http.StatusOK, map[string]any{
 			"barcode": barcodeValue,

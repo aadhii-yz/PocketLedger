@@ -105,86 +105,97 @@ func CreateTransfer(app core.App) func(*core.RequestEvent) error {
 
 		var transferId, transferNumber string
 
-		err := app.RunInTransaction(func(txApp core.App) error {
-			// Validate stock availability before creating any records.
-			for _, item := range req.Items {
-				product, err := txApp.FindRecordById("products", item.ProductID)
+		// Retry loop: handles transfer_number unique-constraint collisions under concurrency.
+		var err error
+		maxRetries := 5
+		for retry := 0; retry < maxRetries; retry++ {
+			err = app.RunInTransaction(func(txApp core.App) error {
+				// Validate stock availability before creating any records.
+				for _, item := range req.Items {
+					product, err := txApp.FindRecordById("products", item.ProductID)
+					if err != nil {
+						return fmt.Errorf("product %s not found", item.ProductID)
+					}
+					// Validate stock availability using atomic check.
+					var curQty float64
+					err = txApp.DB().NewQuery("SELECT quantity FROM stock WHERE product = {:p} AND location = {:l}").
+						Bind(dbx.Params{"p": item.ProductID, "l": req.FromLocation}).Row(&curQty)
+					if err != nil {
+						return fmt.Errorf("no stock record for %q at source location — add stock first", product.GetString("name"))
+					}
+					if curQty < item.Quantity {
+						return fmt.Errorf("insufficient stock for %q at source (available: %.2f, requested: %.2f)",
+							product.GetString("name"), curQty, item.Quantity)
+					}
+				}
+
+				num, err := services.NextTransferNumber(txApp)
 				if err != nil {
-					return fmt.Errorf("product %s not found", item.ProductID)
-				}
-				fromStock, err := txApp.FindRecordsByFilter(
-					"stock",
-					"product = {:product} && location = {:location}",
-					"", 1, 0,
-					dbx.Params{"product": item.ProductID, "location": req.FromLocation},
-				)
-				if err != nil || len(fromStock) == 0 {
-					return fmt.Errorf("no stock record for %q at source location — add stock first", product.GetString("name"))
-				}
-				available := fromStock[0].GetFloat("quantity")
-				if available < item.Quantity {
-					return fmt.Errorf("insufficient stock for %q at source (available: %.2f, requested: %.2f)",
-						product.GetString("name"), available, item.Quantity)
-				}
-			}
-
-			num, err := services.NextTransferNumber(txApp)
-			if err != nil {
-				return err
-			}
-			transferNumber = num
-
-			trCol, err := txApp.FindCollectionByNameOrId("stock_transfers")
-			if err != nil {
-				return err
-			}
-			tr := core.NewRecord(trCol)
-			tr.Set("transfer_number", transferNumber)
-			tr.Set("from_location", req.FromLocation)
-			tr.Set("to_location", req.ToLocation)
-			tr.Set("status", "pending")
-			tr.Set("notes", req.Notes)
-			tr.Set("created_by", e.Auth.Id)
-			if err := txApp.Save(tr); err != nil {
-				return err
-			}
-			transferId = tr.Id
-
-			tiCol, err := txApp.FindCollectionByNameOrId("stock_transfer_items")
-			if err != nil {
-				return err
-			}
-			for _, item := range req.Items {
-				product, err := txApp.FindRecordById("products", item.ProductID)
-				if err != nil {
-					return fmt.Errorf("product %s not found: %w", item.ProductID, err)
-				}
-				ti := core.NewRecord(tiCol)
-				ti.Set("transfer", transferId)
-				ti.Set("product", product.Id)
-				ti.Set("product_name", product.GetString("name"))
-				ti.Set("quantity", item.Quantity)
-				ti.Set("note", item.Note)
-				if err := txApp.Save(ti); err != nil {
 					return err
 				}
-			}
+				transferNumber = num
 
-			if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
-				logRec := core.NewRecord(logsCol)
-				logRec.Set("level", "INFO")
-				logRec.Set("message", fmt.Sprintf("POST /api/custom/transfers/create — %s created", transferNumber))
-				logRec.Set("status_code", 201)
-				logRec.Set("details", fmt.Sprintf("From: %s → To: %s | Items: %d", req.FromLocation, req.ToLocation, len(req.Items)))
-				logRec.Set("source", "stock")
-				logRec.Set("user_id", e.Auth.Id)
-				_ = txApp.Save(logRec)
+				trCol, err := txApp.FindCollectionByNameOrId("stock_transfers")
+				if err != nil {
+					return err
+				}
+				tr := core.NewRecord(trCol)
+				tr.Set("transfer_number", transferNumber)
+				tr.Set("from_location", req.FromLocation)
+				tr.Set("to_location", req.ToLocation)
+				tr.Set("status", "pending")
+				tr.Set("notes", req.Notes)
+				tr.Set("created_by", e.Auth.Id)
+				if err := txApp.Save(tr); err != nil {
+					return err
+				}
+			transferId = tr.Id
+
+				tiCol, err := txApp.FindCollectionByNameOrId("stock_transfer_items")
+				if err != nil {
+					return err
+				}
+				for _, item := range req.Items {
+					product, err := txApp.FindRecordById("products", item.ProductID)
+					if err != nil {
+						return fmt.Errorf("product %s not found: %w", item.ProductID, err)
+					}
+					ti := core.NewRecord(tiCol)
+					ti.Set("transfer", transferId)
+					ti.Set("product", product.Id)
+					ti.Set("product_name", product.GetString("name"))
+					ti.Set("quantity", item.Quantity)
+					ti.Set("note", item.Note)
+					if err := txApp.Save(ti); err != nil {
+						return err
+					}
+				}
+
+				if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
+					logRec := core.NewRecord(logsCol)
+					logRec.Set("level", "INFO")
+					logRec.Set("message", fmt.Sprintf("POST /api/custom/transfers/create — %s created", transferNumber))
+					logRec.Set("status_code", 201)
+					logRec.Set("details", fmt.Sprintf("From: %s → To: %s | Items: %d", req.FromLocation, req.ToLocation, len(req.Items)))
+					logRec.Set("source", "stock")
+					logRec.Set("user_id", e.Auth.Id)
+					_ = txApp.Save(logRec)
+				}
+				return nil
+			})
+
+			if err == nil {
+				break // success
 			}
-			return nil
-		})
+			// Retry on transfer_number unique constraint collision.
+			if strings.Contains(err.Error(), "idx_transfers_number") || strings.Contains(err.Error(), "UNIQUE constraint") {
+				continue
+			}
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+		}
 
 		if err != nil {
-			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": "failed to generate unique transfer number, please retry"})
 		}
 		return e.JSON(http.StatusCreated, map[string]any{
 			"transfer_id":     transferId,
@@ -239,49 +250,64 @@ func CompleteTransfer(app core.App) func(*core.RequestEvent) error {
 				productName := item.GetString("product_name")
 				qty := item.GetFloat("quantity")
 
-				// Deduct from source location.
-				fromStock, err := txApp.FindRecordsByFilter(
-					"stock",
-					"product = {:product} && location = {:location}",
-					"", 1, 0,
-					dbx.Params{"product": productId, "location": fromLoc},
-				)
-				if err != nil || len(fromStock) == 0 {
-					return fmt.Errorf("no stock record for %q at source location — add stock first", productName)
-				}
-				fromSR := fromStock[0]
-				available := fromSR.GetFloat("quantity")
-				if available < qty {
-					return fmt.Errorf("insufficient stock for %q at source (available: %.2f, requested: %.2f)",
-						productName, available, qty)
-				}
-				fromSR.Set("quantity", available-qty)
-				if err := txApp.Save(fromSR); err != nil {
-					return err
-				}
-
-				// Credit destination location (find or create).
-				toStockRecords, err := txApp.FindRecordsByFilter(
-					"stock",
-					"product = {:product} && location = {:location}",
-					"", 1, 0,
-					dbx.Params{"product": productId, "location": toLoc},
-				)
+				// Atomic deduction from source location.
+				result, err := txApp.DB().NewQuery(`
+					UPDATE stock
+					SET quantity = quantity - {:qty}
+					WHERE product = {:product} AND location = {:location}
+					  AND quantity - {:qty} >= 0
+				`).Bind(dbx.Params{
+					"qty":      qty,
+					"product":  productId,
+					"location": fromLoc,
+				}).Execute()
 				if err != nil {
 					return err
 				}
-				var toSR *core.Record
-				if len(toStockRecords) > 0 {
-					toSR = toStockRecords[0]
-					toSR.Set("quantity", toSR.GetFloat("quantity")+qty)
-				} else {
-					toSR = core.NewRecord(stockCol)
+				rowsAffected, _ := result.RowsAffected()
+				if rowsAffected == 0 {
+					var count int
+					txApp.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:p} AND location = {:l}").
+						Bind(dbx.Params{"p": productId, "l": fromLoc}).Row(&count)
+					if count == 0 {
+						return fmt.Errorf("no stock record for %q at source location — add stock first", productName)
+					}
+					return fmt.Errorf("insufficient stock for %q at source (available: %.2f, requested: %.2f)",
+						productName, 0.0, qty)
+				}
+
+				// Atomic credit to destination location — update first, insert if missing.
+				result2, err := txApp.DB().NewQuery(`
+					UPDATE stock
+					SET quantity = quantity + {:qty}
+					WHERE product = {:product} AND location = {:location}
+				`).Bind(dbx.Params{
+					"qty":      qty,
+					"product":  productId,
+					"location": toLoc,
+				}).Execute()
+				if err != nil {
+					return err
+				}
+				rowsAffected2, _ := result2.RowsAffected()
+				if rowsAffected2 == 0 {
+					toSR := core.NewRecord(stockCol)
 					toSR.Set("product", productId)
 					toSR.Set("location", toLoc)
 					toSR.Set("quantity", qty)
-				}
-				if err := txApp.Save(toSR); err != nil {
-					return err
+					if err := txApp.Save(toSR); err != nil {
+						// Unique constraint: another txn created a row for this (product,location).
+						// Update with delta instead.
+						txApp.DB().NewQuery(`
+							UPDATE stock
+							SET quantity = quantity + {:qty}
+							WHERE product = {:product} AND location = {:location}
+						`).Bind(dbx.Params{
+							"qty":      qty,
+							"product":  productId,
+							"location": toLoc,
+						}).Execute()
+					}
 				}
 
 				// Movement: transfer_out from source.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aadhii-yz/PocketLedger/backend/services"
@@ -69,47 +70,51 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 
 		var billId, billNumber string
 		var grandTotal float64
+		var err error
 
-		err := app.RunInTransaction(func(txApp core.App) error {
-			num, err := services.NextBillNumber(txApp)
-			if err != nil {
-				return err
-			}
-			billNumber = num
+		// Retry loop: handles bill_number unique-constraint collisions under concurrency.
+		maxRetries := 5
+		for retry := 0; retry < maxRetries; retry++ {
+			err = app.RunInTransaction(func(txApp core.App) error {
+				num, err := services.NextBillNumber(txApp)
+				if err != nil {
+					return err
+				}
+				billNumber = num
 
-			var subtotal, taxTotal float64
-			for _, item := range req.Items {
-				line := item.Quantity * item.UnitPrice
-				subtotal += line
-				taxTotal += line * (item.TaxRate / 100)
-			}
-			grandTotal = subtotal + taxTotal - req.Discount
-			if grandTotal < 0 {
-				grandTotal = 0
-			}
+				var subtotal, taxTotal float64
+				for _, item := range req.Items {
+					line := item.Quantity * item.UnitPrice
+					subtotal += line
+					taxTotal += line * (item.TaxRate / 100)
+				}
+				grandTotal = subtotal + taxTotal - req.Discount
+				if grandTotal < 0 {
+					grandTotal = 0
+				}
 
-			billsCol, err := txApp.FindCollectionByNameOrId("bills")
-			if err != nil {
-				return err
-			}
-			bill := core.NewRecord(billsCol)
-			bill.Set("bill_number", billNumber)
-			bill.Set("shop", shopId)
-			bill.Set("customer_name", req.CustomerName)
-			bill.Set("customer_phone", req.CustomerPhone)
-			bill.Set("items", req.Items)
-			bill.Set("subtotal", subtotal)
-			bill.Set("tax_total", taxTotal)
-			bill.Set("discount", req.Discount)
-			bill.Set("grand_total", grandTotal)
-			bill.Set("payment_method", req.PaymentMethod)
-			bill.Set("payment_status", req.PaymentStatus)
-			bill.Set("created_by", e.Auth.Id)
-			bill.Set("notes", req.Notes)
-			if err := txApp.Save(bill); err != nil {
-				return err
-			}
-			billId = bill.Id
+				billsCol, err := txApp.FindCollectionByNameOrId("bills")
+				if err != nil {
+					return err
+				}
+				bill := core.NewRecord(billsCol)
+				bill.Set("bill_number", billNumber)
+				bill.Set("shop", shopId)
+				bill.Set("customer_name", req.CustomerName)
+				bill.Set("customer_phone", req.CustomerPhone)
+				bill.Set("items", req.Items)
+				bill.Set("subtotal", subtotal)
+				bill.Set("tax_total", taxTotal)
+				bill.Set("discount", req.Discount)
+				bill.Set("grand_total", grandTotal)
+				bill.Set("payment_method", req.PaymentMethod)
+				bill.Set("payment_status", req.PaymentStatus)
+				bill.Set("created_by", e.Auth.Id)
+				bill.Set("notes", req.Notes)
+				if err := txApp.Save(bill); err != nil {
+					return err
+				}
+				billId = bill.Id
 
 			billItemsCol, err := txApp.FindCollectionByNameOrId("bill_items")
 			if err != nil {
@@ -139,25 +144,30 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 					return err
 				}
 
-				// Find and deduct stock — scoped to this shop only.
-				stockRecords, err := txApp.FindRecordsByFilter(
-					"stock",
-					"product = {:product} && location = {:location}",
-					"", 1, 0,
-					dbx.Params{"product": product.Id, "location": shopId},
-				)
-				if err != nil || len(stockRecords) == 0 {
-					return fmt.Errorf("no stock record for %q at this shop — add stock first", product.GetString("name"))
-				}
-				sr := stockRecords[0]
-				available := sr.GetFloat("quantity")
-				if available < item.Quantity {
-					return fmt.Errorf("insufficient stock for %q (available: %.2f, requested: %.2f)",
-						product.GetString("name"), available, item.Quantity)
-				}
-				sr.Set("quantity", available-item.Quantity)
-				if err := txApp.Save(sr); err != nil {
+				// Atomic stock deduction — scoped to this shop only.
+				result, err := txApp.DB().NewQuery(`
+					UPDATE stock
+					SET quantity = quantity - {:delta}
+					WHERE product = {:product} AND location = {:location}
+					  AND quantity - {:delta} >= 0
+				`).Bind(dbx.Params{
+					"delta":    item.Quantity,
+					"product":  product.Id,
+					"location": shopId,
+				}).Execute()
+				if err != nil {
 					return err
+				}
+				rowsAffected, _ := result.RowsAffected()
+				if rowsAffected == 0 {
+					// Check if row exists at all.
+					var count int
+					txApp.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:p} AND location = {:l}").
+						Bind(dbx.Params{"p": product.Id, "l": shopId}).Row(&count)
+					if count == 0 {
+						return fmt.Errorf("no stock record for %q at this shop — add stock first", product.GetString("name"))
+					}
+					return fmt.Errorf("insufficient stock for %q at this shop", product.GetString("name"))
 				}
 
 				// Stock movement log.
@@ -186,10 +196,20 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 			}
 
 			return nil
-		})
+			})
+
+			if err == nil {
+				break // success
+			}
+			// Retry on bill_number unique constraint collision.
+			if strings.Contains(err.Error(), "idx_bills_number") || strings.Contains(err.Error(), "UNIQUE constraint") {
+				continue
+			}
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+		}
 
 		if err != nil {
-			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": "failed to generate unique bill number, please retry"})
 		}
 		return e.JSON(http.StatusCreated, map[string]any{
 			"bill_id":     billId,

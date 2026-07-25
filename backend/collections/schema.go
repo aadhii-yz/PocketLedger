@@ -212,7 +212,7 @@ func ensureStock(app core.App) error {
 		col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
 		col.Fields.Add(&core.NumberField{Name: "low_stock_threshold"})
 		col.Indexes = append(col.Indexes,
-			"CREATE INDEX IF NOT EXISTS idx_stock_product_location ON {{stock}} (product, location)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_product_location ON {{stock}} (product, location)",
 		)
 		return app.Save(col)
 	}
@@ -239,7 +239,7 @@ func ensureStock(app core.App) error {
 		}
 	}
 	if !hasStockIdx {
-		stockCol.Indexes = append(stockCol.Indexes, "CREATE INDEX IF NOT EXISTS idx_stock_product_location ON {{stock}} (product, location)")
+		stockCol.Indexes = append(stockCol.Indexes, "CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_product_location ON {{stock}} (product, location)")
 		changed = true
 	}
 	if !changed {
@@ -376,6 +376,7 @@ func ensureBills(app core.App) error {
 		col.Fields.Add(&core.TextField{Name: "notes"})
 		col.Indexes = append(col.Indexes,
 			"CREATE INDEX IF NOT EXISTS idx_bills_shop_created ON {{bills}} (shop, created DESC)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_bills_number ON {{bills}} (bill_number)",
 		)
 		return app.Save(col)
 	}
@@ -508,7 +509,24 @@ func ensureSystemLogs(app core.App) error {
 }
 
 func ensureStockTransfers(app core.App) error {
-	if _, err := app.FindCollectionByNameOrId("stock_transfers"); err == nil {
+	transferCol, err := app.FindCollectionByNameOrId("stock_transfers")
+	if err == nil {
+		// Upgrade path: add unique index on transfer_number if missing.
+		changed := false
+		hasIdx := false
+		for _, idx := range transferCol.Indexes {
+			if strings.Contains(idx, "idx_transfers_number") {
+				hasIdx = true
+				break
+			}
+		}
+		if !hasIdx {
+			transferCol.Indexes = append(transferCol.Indexes, "CREATE UNIQUE INDEX IF NOT EXISTS idx_transfers_number ON {{stock_transfers}} (transfer_number)")
+			changed = true
+		}
+		if changed {
+			return app.Save(transferCol)
+		}
 		return nil
 	}
 	adminManager := "@request.auth.role = 'admin' || @request.auth.role = 'manager'"

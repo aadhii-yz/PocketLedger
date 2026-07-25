@@ -333,12 +333,8 @@
         settings,
       );
 
-      products = products.map((p) => {
-        const cartItem = cart.find((c) => c.product.id === p.id);
-        return cartItem
-          ? { ...p, quantity: p.quantity - cartItem.quantity }
-          : p;
-      });
+      // Refresh stock from server — ensures multi-terminal consistency.
+      await loadStockForShop(selectedShopId);
       clearTimer = setTimeout(() => {
         showReceipt = false;
         cart = [];

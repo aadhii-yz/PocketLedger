@@ -43,17 +43,36 @@ func AdjustStock(app core.App) func(*core.RequestEvent) error {
 		}
 
 		err := app.RunInTransaction(func(txApp core.App) error {
-			stockRecords, err := txApp.FindRecordsByFilter(
-				"stock",
-				"product = {:product} && location = {:location}",
-				"-created", 1, 0,
-				dbx.Params{"product": req.ProductID, "location": req.LocationID},
-			)
+			// Atomic stock update — no race condition.
+			result, err := txApp.DB().NewQuery(`
+				UPDATE stock
+				SET quantity = quantity + {:delta}
+				WHERE product = {:product} AND location = {:location}
+				  AND quantity + {:delta} >= 0
+			`).Bind(dbx.Params{
+				"delta":   req.Quantity,
+				"product": req.ProductID,
+				"location": req.LocationID,
+			}).Execute()
+			if err != nil {
+				return err
+			}
 
-			if err != nil || len(stockRecords) == 0 {
+			rowsAffected, _ := result.RowsAffected()
+			if rowsAffected == 0 {
+				// Either the row doesn't exist, or the negative guard blocked it.
+				var count int
+				if err := txApp.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:p} AND location = {:l}").
+					Bind(dbx.Params{"p": req.ProductID, "l": req.LocationID}).Row(&count); err != nil {
+					return err
+				}
+				if count > 0 {
+					return fmt.Errorf("adjustment would result in negative stock")
+				}
 				if req.Quantity < 0 {
 					return fmt.Errorf("cannot set negative stock for a new product")
 				}
+				// Insert new stock record.
 				stockCol, err := txApp.FindCollectionByNameOrId("stock")
 				if err != nil {
 					return err
@@ -62,17 +81,6 @@ func AdjustStock(app core.App) func(*core.RequestEvent) error {
 				sr.Set("product", req.ProductID)
 				sr.Set("location", req.LocationID)
 				sr.Set("quantity", req.Quantity)
-				if err := txApp.Save(sr); err != nil {
-					return err
-				}
-			} else {
-				sr := stockRecords[0]
-				newQty := sr.GetFloat("quantity") + req.Quantity
-				if newQty < 0 {
-					return fmt.Errorf("adjustment would result in negative stock (current: %.2f, delta: %.2f)",
-						sr.GetFloat("quantity"), req.Quantity)
-				}
-				sr.Set("quantity", newQty)
 				if err := txApp.Save(sr); err != nil {
 					return err
 				}
