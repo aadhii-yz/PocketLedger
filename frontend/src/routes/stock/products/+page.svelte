@@ -415,12 +415,12 @@
   );
 
   const columns: any[] = [
-    { header: "SKU", accessor: "sku" },
-    { header: "Product Name", accessor: "name" },
-    { header: "Category", accessor: "category" },
-    { header: "Selling Price", accessor: "sellingPrice" },
-    { header: "Cost Price", accessor: "costPrice" },
-    { header: "Tax", accessor: "taxRate" },
+    { header: "SKU", accessor: "sku", sortable: true },
+    { header: "Product Name", accessor: "name", sortable: true },
+    { header: "Category", accessor: "category", sortable: true },
+    { header: "Selling Price", accessor: "sellingPrice", sortable: true },
+    { header: "Cost Price", accessor: "costPrice", sortable: true },
+    { header: "Tax", accessor: "taxRate", sortable: true },
     { header: "Actions" },
   ];
 </script>
@@ -959,7 +959,7 @@
           {/if}
         {/snippet}
 
-        <DataTable data={filteredProducts} {columns} {cell} />
+        <DataTable data={filteredProducts} {columns} {cell} sortable paginated pageSize={20} />
       {/if}
     </Card>
   </FluidLayout>

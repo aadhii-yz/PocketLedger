@@ -309,13 +309,14 @@
             <DataTable
               data={stockLevels}
               columns={[
-                { header: "Category", accessor: "category" },
-                { header: "Total Stock", accessor: "total" },
-                { header: "Healthy", accessor: "healthy" },
-                { header: "Low Stock", accessor: "low" },
+                { header: "Category", accessor: "category", sortable: true },
+                { header: "Total Stock", accessor: "total", sortable: true },
+                { header: "Healthy", accessor: "healthy", sortable: true },
+                { header: "Low Stock", accessor: "low", sortable: true },
                 { header: "Health %", accessor: () => "" },
               ]}
               cell={overviewCell}
+              sortable
             />
           </div>
         {/if}
@@ -360,13 +361,14 @@
             <DataTable
               data={lowStockItems}
               columns={[
-                { header: "Product Name", accessor: "name" },
-                { header: "Category", accessor: "category" },
-                { header: "Current Stock", accessor: "currentStock" },
-                { header: "Reorder Level", accessor: "reorderLevel" },
+                { header: "Product Name", accessor: "name", sortable: true },
+                { header: "Category", accessor: "category", sortable: true },
+                { header: "Current Stock", accessor: "currentStock", sortable: true },
+                { header: "Reorder Level", accessor: "reorderLevel", sortable: true },
                 { header: "Priority", accessor: () => "" },
               ]}
               cell={lowCell}
+              sortable
             />
           </div>
         {/if}

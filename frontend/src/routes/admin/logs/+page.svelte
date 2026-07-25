@@ -161,7 +161,7 @@
       {:else}
         <div class="overflow-x-auto">
           <table class="w-full">
-            <thead class="bg-muted/50 border-b border-border">
+            <thead class="bg-muted/50 border-b border-border sticky top-0 z-10">
               <tr>
                 <th class="px-4 py-3 text-left w-12">
                   <input

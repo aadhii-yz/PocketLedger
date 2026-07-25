@@ -17,12 +17,13 @@
     Search,
     X,
     AlertCircle,
+    History,
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
   import { type Location } from "$lib/schemas";
   import { onMount } from "svelte";
-  import { slide } from "svelte/transition";
+  import { slide, fade } from "svelte/transition";
 
   import { ArrowLeftRight, Store, Warehouse, Receipt } from "lucide-svelte";
 
@@ -56,6 +57,16 @@
     date: string;
   }
 
+  interface MovementRow {
+    id: string;
+    type: string;
+    quantity: number;
+    location: string;
+    reference: string;
+    note: string;
+    created: string;
+  }
+
   // ── State ──────────────────────────────────────────────────────────────────
   let products = $state<StockProduct[]>([]);
   let loading = $state(true);
@@ -70,6 +81,13 @@
   let errorMsg = $state("");
 
   let locations = $state<Location[]>([]);
+  // Pagination handled by DataTable component
+  const pageSize = 15;
+
+  // ── Movement history ───────────────────────────────────────────────────────
+  let selectedMovProduct = $state<{ id: string; name: string; locationName: string } | null>(null);
+  let movements = $state<MovementRow[]>([]);
+  let movementsLoading = $state(false);
 
   let formData = $state({
     productId: "",
@@ -149,8 +167,37 @@
     loadData();
   });
 
+  // ── Movement History ───────────────────────────────────────────────────────
+  async function showMovements(product: StockProduct) {
+    if (!product.id) return;
+    selectedMovProduct = { id: product.id, name: product.name, locationName: product.locationName };
+    movements = [];
+    movementsLoading = true;
+    try {
+      const records = await customFetch(`/stock/movements?product_id=${product.id}`);
+      movements = (records || []).map((m: any) => ({
+        id: m.id,
+        type: m.type || "",
+        quantity: m.quantity || 0,
+        location: m.location_name || m.location || "—",
+        reference: m.reference || "",
+        note: m.note || "",
+        created: m.created || "",
+      }));
+    } catch {
+      movements = [];
+    } finally {
+      movementsLoading = false;
+    }
+  }
+
+  function closeMovements() {
+    selectedMovProduct = null;
+    movements = [];
+  }
+
   // ── Form Helpers ───────────────────────────────────────────────────────────
-  function resetForm() {
+  function closeForm() {
     formData = {
       productId: "",
       locationId: "",
@@ -194,12 +241,18 @@
       };
 
       stockEntries = [newEntry, ...stockEntries];
-      resetForm();
+      closeForm();
       // Resync from server: the adjust may have created a new (product,
       // location) stock row, so a local id-only patch can't be trusted.
       await loadData();
+      // Also refresh movement history if it's showing this product.
+      if (selectedMovProduct?.id === formData.productId) {
+        const refreshed = products.find((p) => p.id === formData.productId);
+        if (refreshed) showMovements(refreshed);
+      }
     } catch (e: any) {
       errorMsg = e.message || "Failed to adjust stock";
+      // No error: form is NOT reset — user can correct and retry
     } finally {
       saving = false;
     }
@@ -303,6 +356,8 @@
     );
   });
 
+  // Pagination handled by DataTable component
+
   let selectedProduct = $derived(
     products.find((p) => p.id === formData.productId),
   );
@@ -319,15 +374,15 @@
     }
   }
 
-  // ── Table columns ──────────────────────────────────────────────────────────
-  const columns: any[] = [
-    { header: "Product Name", accessor: "name" },
-    { header: "Location", accessor: "locationName" },
-    { header: "Category", accessor: "category" },
-    { header: "SKU", accessor: "sku" },
-    { header: "Stock", accessor: "quantity" },
-    { header: "Price", accessor: "sellingPrice" },
-  ];
+  // ── Movement type display ──────────────────────────────────────────────────
+  const movementColors: Record<string, string> = {
+    purchase: "text-green-600 bg-green-50",
+    sale: "text-red-600 bg-red-50",
+    adjustment: "text-blue-600 bg-blue-50",
+    return: "text-purple-600 bg-purple-50",
+    transfer_in: "text-cyan-600 bg-cyan-50",
+    transfer_out: "text-orange-600 bg-orange-50",
+  };
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -344,7 +399,7 @@
       icon={showAddForm ? X : Plus}
       onclick={() => {
         if (showAddForm) {
-          resetForm();
+          closeForm();
         } else {
           showAddForm = true;
         }
@@ -598,7 +653,7 @@
               <Button type="submit" disabled={saving}
                 >{saving ? "Saving…" : "Add Stock Entry"}</Button
               >
-              <Button type="button" variant="outline" onclick={resetForm}
+              <Button type="button" variant="outline" onclick={closeForm}
                 >Cancel</Button
               >
             </div>
@@ -635,7 +690,7 @@
           />
           {#if searchQuery}
             <button
-              onclick={() => (searchQuery = "")}
+              onclick={() => { searchQuery = ""; }}
               class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
             >
               <X class="w-3.5 h-3.5" />
@@ -656,44 +711,123 @@
           </p>
         </div>
       {:else}
-        <div class="overflow-x-auto">
-          {#snippet cell(row: any, column: any)}
-            {#if column.header === "Location"}
-              <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm"
-                >{row.locationName}</span
+        <!-- Table with clickable rows -->
+        {#snippet inventoryCell(row: any, column: any)}
+          {#if column.header === "Location"}
+            <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm">{row.locationName}</span>
+          {:else if column.header === "Category"}
+            <span class="px-2 py-1 bg-muted rounded text-sm">{row.category}</span>
+          {:else if column.header === "SKU"}
+            <span class="font-mono text-sm">{row.sku}</span>
+          {:else if column.header === "Stock"}
+            <div class="flex items-center gap-2">
+              <span
+                class="font-medium {row.quantity === 0
+                  ? 'text-destructive'
+                  : row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold
+                    ? 'text-yellow-600'
+                    : 'text-green-600'}"
               >
-            {:else if column.header === "Category"}
-              <span class="px-2 py-1 bg-muted rounded text-sm"
-                >{row.category}</span
-              >
-            {:else if column.header === "SKU"}
-              <span class="font-mono text-sm">{row.sku}</span>
-            {:else if column.header === "Stock"}
-              <div class="flex items-center gap-2">
-                <span
-                  class="font-medium {row.quantity === 0
-                    ? 'text-destructive'
-                    : row.lowStockThreshold > 0 &&
-                        row.quantity <= row.lowStockThreshold
-                      ? 'text-yellow-600'
-                      : 'text-green-600'}"
-                >
-                  {row.quantity}
-                </span>
-                {#if row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold}
-                  <AlertTriangle class="w-4 h-4 text-yellow-500" />
-                {/if}
-              </div>
-            {:else if column.header === "Price"}
-              <span>₹{row.sellingPrice.toLocaleString()}</span>
-            {:else}
-              {row[column.accessor]}
-            {/if}
-          {/snippet}
+                {row.quantity}
+              </span>
+              {#if row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold}
+                <AlertTriangle class="w-4 h-4 text-yellow-500" />
+              {/if}
+            </div>
+          {:else if column.header === "Price"}
+            <span>₹{row.sellingPrice.toLocaleString()}</span>
+          {:else}
+            {row[column.accessor]}
+          {/if}
+        {/snippet}
 
-          <DataTable data={filteredProducts} {columns} {cell} />
-        </div>
+        <DataTable
+          data={filteredProducts}
+          columns={[
+            { header: "Product Name", accessor: "name", sortable: true },
+            { header: "Location", accessor: "locationName", sortable: true },
+            { header: "Category", accessor: "category", sortable: true },
+            { header: "SKU", accessor: "sku", sortable: true },
+            { header: "Stock", accessor: "quantity", sortable: true },
+            { header: "Price", accessor: "sellingPrice", sortable: true },
+          ]}
+          cell={inventoryCell}
+          onrowclick={showMovements}
+          sortable
+          paginated
+          pageSize={pageSize}
+        />
       {/if}
     </Card>
+
+    <!-- Movement History Panel -->
+    {#if selectedMovProduct}
+      <div transition:slide={{ duration: 300 }}>
+        <Card class="mb-6 border-primary/20">
+          <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center gap-2">
+              <History class="w-5 h-5 text-primary" />
+              <h3 class="text-lg font-medium">
+                Movement History — {selectedMovProduct.name}
+              </h3>
+              {#if selectedMovProduct.locationName !== "—"}
+                <span class="px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs">{selectedMovProduct.locationName}</span>
+              {/if}
+            </div>
+            <button
+              onclick={closeMovements}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+            >
+              <X class="w-4 h-4 text-muted-foreground" />
+            </button>
+          </div>
+
+          {#if movementsLoading}
+            <LoadingSpinner />
+          {:else if movements.length === 0}
+            <div class="text-center py-8 text-muted-foreground">
+              <History class="w-8 h-8 mx-auto mb-2 opacity-30" />
+              <p class="text-sm">No movements recorded for this product.</p>
+            </div>
+          {:else}
+            {#snippet movCell(row: any, column: any)}
+              {#if column.header === "Date"}
+                <span class="text-xs text-muted-foreground whitespace-nowrap">
+                  {new Date(row.created).toLocaleString("en-GB", {
+                    day: "2-digit", month: "short", year: "numeric",
+                    hour: "2-digit", minute: "2-digit"
+                  })}
+                </span>
+              {:else if column.header === "Type"}
+                <span class="px-2 py-0.5 rounded text-xs font-medium {movementColors[row.type] || 'bg-gray-50 text-gray-600'}">
+                  {row.type.replace(/_/g, " ")}
+                </span>
+              {:else if column.header === "Qty"}
+                <span class="font-mono font-medium {row.quantity > 0 ? 'text-green-600' : row.quantity < 0 ? 'text-red-600' : ''}">
+                  {row.quantity > 0 ? "+" : ""}{row.quantity}
+                </span>
+              {:else if column.header === "Note"}
+                <span class="text-muted-foreground max-w-40 truncate block" title={row.note}>{row.note}</span>
+              {:else}
+                {row[column.accessor]}
+              {/if}
+            {/snippet}
+            <DataTable
+              data={movements}
+              columns={[
+                { header: "Date", accessor: "created", sortable: true },
+                { header: "Type", accessor: "type", sortable: true },
+                { header: "Qty", accessor: "quantity", sortable: true },
+                { header: "Location", accessor: "location", sortable: true },
+                { header: "Reference", accessor: "reference", sortable: true },
+                { header: "Note", accessor: "note" },
+              ]}
+              cell={movCell}
+              sortable
+            />
+          {/if}
+        </Card>
+      </div>
+    {/if}
   </FluidLayout>
 </div>

@@ -368,12 +368,13 @@
             <DataTable
               data={topProducts.map((p, i) => ({ ...p, rank: i + 1 }))}
               columns={[
-                { header: "Rank", accessor: "rank" },
-                { header: "Product Name", accessor: "product_name" },
-                { header: "Units Sold", accessor: "total_qty" },
-                { header: "Revenue", accessor: "total_rev" },
+                { header: "Rank", accessor: "rank", sortable: true },
+                { header: "Product Name", accessor: "product_name", sortable: true },
+                { header: "Units Sold", accessor: "total_qty", sortable: true },
+                { header: "Revenue", accessor: "total_rev", sortable: true },
               ]}
               {cell}
+              sortable
             />
           </div>
         {/if}

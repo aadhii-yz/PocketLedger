@@ -248,11 +248,11 @@
   });
 
   const columns: any[] = [
-    { header: "Product", accessor: "name" },
-    { header: "Category", accessor: "category" },
-    { header: "SKU", accessor: "sku" },
-    { header: "Stock", accessor: "quantity" },
-    { header: "Price", accessor: "sellingPrice" },
+    { header: "Product", accessor: "name", sortable: true },
+    { header: "Category", accessor: "category", sortable: true },
+    { header: "SKU", accessor: "sku", sortable: true },
+    { header: "Stock", accessor: "quantity", sortable: true },
+    { header: "Price", accessor: "sellingPrice", sortable: true },
   ];
 </script>
 
@@ -513,7 +513,7 @@
             {row[column.accessor]}
           {/if}
         {/snippet}
-        <DataTable data={filteredStock} {columns} {cell} />
+        <DataTable data={filteredStock} {columns} {cell} sortable paginated pageSize={15} />
       {/if}
     </Card>
   </FluidLayout>

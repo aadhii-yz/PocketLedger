@@ -183,11 +183,11 @@
   };
 
   const columns: any[] = [
-    { header: "Full Name", accessor: "fullName" },
-    { header: "Email", accessor: "email" },
-    { header: "Role", accessor: "role" },
-    { header: "Assigned Shop", accessor: "assignedShopName" },
-    { header: "Created", accessor: "createdAt" },
+    { header: "Full Name", accessor: "fullName", sortable: true },
+    { header: "Email", accessor: "email", sortable: true },
+    { header: "Role", accessor: "role", sortable: true },
+    { header: "Assigned Shop", accessor: "assignedShopName", sortable: true },
+    { header: "Created", accessor: "createdAt", sortable: true },
     { header: "Actions" },
   ];
 </script>
@@ -362,7 +362,13 @@
           {/if}
         {/snippet}
 
-        <DataTable data={users} {columns} {cell} />
+        {#snippet emptyState()}
+          <div class="text-center py-12 text-muted-foreground">
+            <UsersIcon class="w-10 h-10 mx-auto mb-3 opacity-30" />
+            <p class="text-sm">No users yet. Add one above.</p>
+          </div>
+        {/snippet}
+        <DataTable data={users} {columns} {cell} empty={emptyState} sortable paginated pageSize={20} />
       {/if}
     </Card>
   </FluidLayout>

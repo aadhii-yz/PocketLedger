@@ -377,7 +377,7 @@
           {/if}
         {/snippet}
 
-        <DataTable data={users} {columns} {cell} />
+        <DataTable data={users} {columns} {cell} sortable paginated pageSize={20} />
       {/if}
     </Card>
   </FluidLayout>

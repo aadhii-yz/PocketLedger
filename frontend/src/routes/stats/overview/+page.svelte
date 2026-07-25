@@ -24,6 +24,8 @@
     Receipt,
     Printer,
   } from "lucide-svelte";
+  import DataTable from "$lib/components/DataTable.svelte";
+  import RowsPerPageSelector from "$lib/components/RowsPerPageSelector.svelte";
   import { customFetch, pb } from "$lib/pb";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
@@ -391,24 +393,15 @@
           <Receipt class="w-5 h-5 text-primary" />
           <h3 class="text-lg">All Bills</h3>
         </div>
-        <div class="flex items-center gap-2 text-sm">
-          <span class="text-muted-foreground">Rows:</span>
-          <select
+        {#if bills.length > 0 && billsTotalPages > 1}
+          <RowsPerPageSelector
             value={billsPerPage}
-            onchange={(e) => {
-              const v = Number((e.target as HTMLSelectElement).value);
-              billsPerPage = Number.isFinite(v) ? v : 10;
+            onchange={(v) => {
+              billsPerPage = v;
               loadBills(1);
             }}
-            class="px-2 py-1 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring text-sm"
-          >
-            <option value={10}>10</option>
-            <option value={20}>20</option>
-            <option value={50}>50</option>
-            <option value={100}>100</option>
-            <option value={0}>All</option>
-          </select>
-        </div>
+          />
+        {/if}
       </div>
 
       {#if billsLoading}
@@ -421,85 +414,40 @@
           <p class="text-muted-foreground text-sm">No bills found</p>
         </div>
       {:else}
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-border text-muted-foreground">
-                <th class="text-left py-2 px-3 font-medium">Bill #</th>
-                <th class="text-left py-2 px-3 font-medium">Shop</th>
-                <th class="text-left py-2 px-3 font-medium">Customer</th>
-                <th class="text-left py-2 px-3 font-medium">Date</th>
-                <th class="text-right py-2 px-3 font-medium">Total</th>
-                <th class="text-center py-2 px-3 font-medium">Payment</th>
-                <th class="text-center py-2 px-3 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each bills as bill (bill.id)}
-                <tr
-                  class="border-b border-border hover:bg-muted/40 transition-colors"
-                >
-                  <td class="py-2 px-3 font-medium">{bill.bill_number}</td>
-                  <td class="py-2 px-3 text-muted-foreground"
-                    >{bill.shop_name}</td
-                  >
-                  <td class="py-2 px-3 text-muted-foreground"
-                    >{bill.customer_name}</td
-                  >
-                  <td class="py-2 px-3 text-muted-foreground whitespace-nowrap"
-                    >{formatDate(bill.created)}</td
-                  >
-                  <td class="py-2 px-3 text-right font-semibold text-primary"
-                    >₹{Math.round(bill.grand_total).toLocaleString()}</td
-                  >
-                  <td
-                    class="py-2 px-3 text-center capitalize text-muted-foreground"
-                    >{bill.payment_method}</td
-                  >
-                  <td class="py-2 px-3 text-center">
-                    <span
-                      class="px-2 py-0.5 rounded-full text-xs font-medium {statusColors[
-                        bill.payment_status
-                      ] || 'bg-muted text-muted-foreground'}"
-                    >
-                      {bill.payment_status}
-                    </span>
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
+        {#snippet billCell(row: any, column: any)}
+          {#if column.header === "Total"}
+            <span class="font-semibold text-primary">₹{Math.round(row.grand_total).toLocaleString()}</span>
+          {:else if column.header === "Payment"}
+            <span class="capitalize text-muted-foreground">{row.payment_method}</span>
+          {:else if column.header === "Status"}
+            <span class="px-2 py-0.5 rounded-full text-xs font-medium {statusColors[row.payment_status] || 'bg-muted text-muted-foreground'}">
+              {row.payment_status}
+            </span>
+          {:else if column.header === "Date"}
+            <span class="whitespace-nowrap">{formatDate(row.created)}</span>
+          {:else}
+            {row[column.accessor]}
+          {/if}
+        {/snippet}
 
-        {#if billsTotalPages > 1 && billsPerPage !== 0}
-          <div class="flex items-center justify-center gap-1 mt-4 flex-wrap">
-            <button
-              onclick={() => loadBills(billsPage - 1)}
-              disabled={billsPage <= 1}
-              class="px-3 py-1.5 rounded-lg border border-border text-sm hover:bg-muted transition-colors disabled:opacity-40"
-              >Previous</button
-            >
-            {#each getPages(billsPage, billsTotalPages) as p}
-              {#if p === "..."}
-                <span class="px-2 py-1.5 text-sm text-muted-foreground">…</span>
-              {:else}
-                <button
-                  onclick={() => loadBills(p as number)}
-                  class="px-3 py-1.5 rounded-lg border text-sm transition-colors {p ===
-                  billsPage
-                    ? 'bg-primary text-primary-foreground border-primary'
-                    : 'border-border hover:bg-muted'}">{p}</button
-                >
-              {/if}
-            {/each}
-            <button
-              onclick={() => loadBills(billsPage + 1)}
-              disabled={billsPage >= billsTotalPages}
-              class="px-3 py-1.5 rounded-lg border border-border text-sm hover:bg-muted transition-colors disabled:opacity-40"
-              >Next</button
-            >
-          </div>
-        {/if}
+        <DataTable
+          data={bills}
+          columns={[
+            { header: "Bill #", accessor: "bill_number", sortable: true },
+            { header: "Shop", accessor: "shop_name", sortable: true },
+            { header: "Customer", accessor: "customer_name", sortable: true },
+            { header: "Date", accessor: "created", sortable: true },
+            { header: "Total", accessor: "grand_total", sortable: true },
+            { header: "Payment", accessor: "payment_method", sortable: true },
+            { header: "Status", accessor: "payment_status", sortable: true },
+          ]}
+          cell={billCell}
+          sortable
+          paginated
+          externalPage={billsPage}
+          externalTotalPages={billsTotalPages}
+          onpagechange={(p) => loadBills(p)}
+        />
       {/if}
     </Card>
   </FluidLayout>

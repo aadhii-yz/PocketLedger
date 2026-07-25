@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DataTable from "$lib/components/DataTable.svelte";
   import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
   import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
@@ -81,6 +82,45 @@
   ]);
   let openItemDropdown = $state(-1);
 
+  // Track stock records (product_id → quantity) for the selected from-location
+  let stockAtLocation = $state<Map<string, number>>(new Map());
+  let loadingStock = $state(false);
+
+  // Derive the subset of products that have stock > 0 at the selected from-location
+  let availableProducts = $derived(
+    formData.from_location
+      ? productOptions.filter((p) => (stockAtLocation.get(p.id) ?? 0) > 0)
+      : [],
+  );
+
+  // When from_location changes, fetch stock records with quantity > 0
+  $effect(() => {
+    const locId = formData.from_location;
+    if (!locId) {
+      stockAtLocation = new Map();
+      return;
+    }
+    loadingStock = true;
+    pb.collection("stock")
+      .getFullList({
+        filter: `location = "${locId}" && quantity > 0`,
+        fields: "id,product,quantity",
+      })
+      .then((records: any[]) => {
+        const map = new Map<string, number>();
+        for (const r of records) {
+          map.set(r.product, r.quantity);
+        }
+        stockAtLocation = map;
+      })
+      .catch(() => {
+        stockAtLocation = new Map();
+      })
+      .finally(() => {
+        loadingStock = false;
+      });
+  });
+
   onMount(async () => {
     try {
       const [transferRecords, locationRecords, productRecords] =
@@ -137,9 +177,10 @@
     e.preventDefault();
     const q = formItems[i].productSearch.trim();
     if (!q) return;
-    const exact = productOptions.find((p) => p.barcode === q || p.sku === q);
+    const searchPool = formData.from_location ? availableProducts : productOptions;
+    const exact = searchPool.find((p) => p.barcode === q || p.sku === q);
     if (exact) { selectProductForItem(i, exact); return; }
-    const filtered = productOptions.filter((p) => {
+    const filtered = searchPool.filter((p) => {
       const ql = q.toLowerCase();
       return (
         p.name.toLowerCase().includes(ql) ||
@@ -151,7 +192,8 @@
   }
 
   function handleItemBarcodeScan(i: number, barcode: string) {
-    const exact = productOptions.find((p) => p.barcode === barcode || p.sku === barcode);
+    const searchPool = formData.from_location ? availableProducts : productOptions;
+    const exact = searchPool.find((p) => p.barcode === barcode || p.sku === barcode);
     if (exact) {
       selectProductForItem(i, exact);
     } else {
@@ -381,12 +423,14 @@
                               oninput={() => (openItemDropdown = i)}
                               onfocus={() => { if (item.productSearch.trim()) openItemDropdown = i; }}
                               onblur={() => setTimeout(() => { if (openItemDropdown === i) openItemDropdown = -1; }, 150)}
-                              placeholder="Search product…"
+                              placeholder={formData.from_location ? "Search products in stock…" : "Select from-location first…"}
+                              disabled={!formData.from_location}
                               class="w-full pl-8 pr-3 py-2 text-sm bg-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring"
                             />
                             {#if openItemDropdown === i}
                               {@const q = item.productSearch.trim().toLowerCase()}
-                              {@const opts = q ? productOptions.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q)) : []}
+                              {@const searchPool = formData.from_location ? availableProducts : productOptions}
+                              {@const opts = q ? searchPool.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.barcode.toLowerCase().includes(q)) : []}
                               {#if opts.length > 0}
                                 <div class="absolute z-20 top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto bg-background border border-border rounded-lg shadow-lg">
                                   {#each opts.slice(0, 15) as p (p.id)}
@@ -400,6 +444,10 @@
                                     </button>
                                   {/each}
                                 </div>
+                              {:else if q && formData.from_location && !loadingStock}
+                                <div class="absolute z-20 top-full left-0 right-0 mt-1 bg-background border border-border rounded-lg shadow-lg p-3 text-sm text-muted-foreground text-center">
+                                  No products in stock at this location.
+                                </div>
                               {/if}
                             {/if}
                           {/if}
@@ -408,6 +456,7 @@
                           <BarcodeScanner
                             onScan={(barcode) => handleItemBarcodeScan(i, barcode)}
                             class="p-2 bg-muted border border-border rounded-lg hover:bg-primary/10 hover:border-primary transition-colors"
+                            disabled={!formData.from_location}
                           />
                         {/if}
                       </div>
@@ -487,83 +536,58 @@
           <p class="text-sm">No transfers found.</p>
         </div>
       {:else}
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="border-b border-border">
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >Transfer #</th
+        {#snippet transferCell(row: any, column: any)}
+          {#if column.header === "Transfer #"}
+            <span class="font-mono font-medium">{row.transfer_number}</span>
+          {:else if column.header === "Status"}
+            <span
+              class="px-2 py-1 rounded-full text-xs font-medium border {statusColors[
+                row.status
+              ] || ''}"
+            >
+              {row.status}
+            </span>
+          {:else if column.header === "Created"}
+            <span class="text-muted-foreground">{new Date(row.created).toLocaleDateString("en-GB")}</span>
+          {:else if column.header === "Actions"}
+            {#if row.status === "pending"}
+              <div class="flex gap-2">
+                <button
+                  onclick={() => handleComplete(row.id)}
+                  class="flex items-center gap-1 px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
                 >
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >From</th
+                  <CheckCircle class="w-3.5 h-3.5" /> Complete
+                </button>
+                <button
+                  onclick={() => handleCancel(row.id)}
+                  class="flex items-center gap-1 px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-muted transition-colors text-muted-foreground"
                 >
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >To</th
-                >
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >Status</th
-                >
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >Created</th
-                >
-                <th
-                  class="text-left py-3 px-4 font-medium text-muted-foreground"
-                  >Actions</th
-                >
-              </tr>
-            </thead>
-            <tbody>
-              {#each filteredTransfers as tr (tr.id)}
-                <tr
-                  class="border-b border-border hover:bg-muted/50 transition-colors"
-                >
-                  <td class="py-3 px-4 font-mono font-medium"
-                    >{tr.transfer_number}</td
-                  >
-                  <td class="py-3 px-4">{tr.from_location_name}</td>
-                  <td class="py-3 px-4">{tr.to_location_name}</td>
-                  <td class="py-3 px-4">
-                    <span
-                      class="px-2 py-1 rounded-full text-xs font-medium border {statusColors[
-                        tr.status
-                      ] || ''}"
-                    >
-                      {tr.status}
-                    </span>
-                  </td>
-                  <td class="py-3 px-4 text-muted-foreground">
-                    {new Date(tr.created).toLocaleDateString("en-GB")}
-                  </td>
-                  <td class="py-3 px-4">
-                    {#if tr.status === "pending"}
-                      <div class="flex gap-2">
-                        <button
-                          onclick={() => handleComplete(tr.id)}
-                          class="flex items-center gap-1 px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
-                        >
-                          <CheckCircle class="w-3.5 h-3.5" /> Complete
-                        </button>
-                        <button
-                          onclick={() => handleCancel(tr.id)}
-                          class="flex items-center gap-1 px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-muted transition-colors text-muted-foreground"
-                        >
-                          <XCircle class="w-3.5 h-3.5" /> Cancel
-                        </button>
-                      </div>
-                    {:else}
-                      <span class="text-muted-foreground text-xs">—</span>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
+                  <XCircle class="w-3.5 h-3.5" /> Cancel
+                </button>
+              </div>
+            {:else}
+              <span class="text-muted-foreground text-xs">—</span>
+            {/if}
+          {:else}
+            {row[column.accessor]}
+          {/if}
+        {/snippet}
+
+        <DataTable
+          data={filteredTransfers}
+          columns={[
+            { header: "Transfer #", accessor: "transfer_number", sortable: true },
+            { header: "From", accessor: "from_location_name", sortable: true },
+            { header: "To", accessor: "to_location_name", sortable: true },
+            { header: "Status", accessor: "status", sortable: true },
+            { header: "Created", accessor: "created", sortable: true },
+            { header: "Actions" },
+          ]}
+          cell={transferCell}
+          sortable
+          paginated
+          pageSize={20}
+        />
       {/if}
     </Card>
   </FluidLayout>
