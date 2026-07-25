@@ -35,15 +35,15 @@ class TsplPrinter {
   }
 
   /// Send a standalone SET RIBBON command to configure Direct Thermal vs
-  /// Thermal Transfer. This is called immediately when the user toggles the
-  /// switch in settings so the printer responds right away.
+  /// Thermal Transfer.
   static Future<void> setPrintMode({
     required PrinterConnection connection,
     required bool thermalTransfer,
   }) async {
     final value = thermalTransfer ? 'ON' : 'OFF';
     final cmds = 'SET RIBBON $value\r\n';
-    debugPrint('[TsplPrinter] SET RIBBON $value (${thermalTransfer ? "thermal transfer" : "direct thermal"})');
+    debugPrint(
+        '[TsplPrinter] SET RIBBON $value (${thermalTransfer ? "thermal transfer" : "direct thermal"})');
     await _sendToConnection(connection, cmds);
   }
 
@@ -81,26 +81,43 @@ class TsplPrinter {
     switch (template) {
       case 'small':
         return _buildSmall(
-          name: name, barcode: barcode, sku: sku, price: price,
-          showSku: showSku, showPrice: showPrice, shopName: shopName,
+          name: name,
+          barcode: barcode,
+          sku: sku,
+          price: price,
+          showSku: showSku,
+          showPrice: showPrice,
+          shopName: shopName,
           modeLine: modeLine,
         );
       case 'large':
         return _buildLarge(
-          name: name, barcode: barcode, sku: sku, price: price,
-          showSku: showSku, showPrice: showPrice, shopName: shopName,
-          details: details, modeLine: modeLine,
+          name: name,
+          barcode: barcode,
+          sku: sku,
+          price: price,
+          showSku: showSku,
+          showPrice: showPrice,
+          shopName: shopName,
+          details: details,
+          modeLine: modeLine,
         );
       default:
         return _buildStandard(
-          name: name, barcode: barcode, sku: sku, price: price,
-          showSku: showSku, showPrice: showPrice, shopName: shopName,
-          details: details, modeLine: modeLine,
+          name: name,
+          barcode: barcode,
+          sku: sku,
+          price: price,
+          showSku: showSku,
+          showPrice: showPrice,
+          shopName: shopName,
+          details: details,
+          modeLine: modeLine,
         );
     }
   }
 
-  // 50 × 30 mm — default layout (current)
+  // ── 50 × 30 mm  (400 × 240 dots @203 DPI) ───────────────────────────────
   static String _buildStandard({
     required String name,
     required String barcode,
@@ -113,7 +130,6 @@ class TsplPrinter {
     String modeLine = '',
   }) {
     final b = StringBuffer();
-
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 50 mm, 30 mm');
     b.writeln('GAP 2 mm, 0 mm');
@@ -121,39 +137,56 @@ class TsplPrinter {
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
 
-    if (shopName.isNotEmpty) {
-      final sn = shopName.length > 48 ? shopName.substring(0, 48) : shopName;
-      b.writeln('TEXT 10,2,"1",0,1,1,"$sn"');
+    const int my = 35; // Added padding
+    const int barcodeY = 80; // Center-aligned barcode Y
+    final bool sh = shopName.isNotEmpty;
+
+    if (sh) {
+      final s =
+          shopName.length > 22 ? '${shopName.substring(0, 21)}>' : shopName;
+      b.writeln('TEXT 380,$my,"2",90,1,1,"$s"');
     }
 
-    final displayName = name.length > 44 ? '${name.substring(0, 43)}>' : name;
-    final nameY = shopName.isNotEmpty ? 18 : 5;
-    b.writeln('TEXT 10,$nameY,"2",0,1,1,"$displayName"');
+    {
+      final s = name.length > 22 ? '${shopName.substring(0, 21)}>' : name;
+      b.writeln('TEXT ${sh ? 345 : 380},$my,"2",90,1,1,"$s"');
+    }
 
-    final bcY = nameY + 22;
-    b.writeln('BARCODE 10,$bcY,"128",48,1,0,2,2,"$barcode"');
+    // Barcode centered
+    {
+      b.writeln(
+          'BARCODE ${sh ? 290 : 325},$barcodeY,"128",40,1,90,2,2,"$barcode"');
+    }
 
-    final bottomY = bcY + 68;
     if (showSku && sku.isNotEmpty) {
-      b.writeln('TEXT 10,$bottomY,"1",0,1,1,"SKU: $sku"');
-    }
-    if (showPrice) {
-      final priceStr = 'Rs.${price.toStringAsFixed(2)}';
-      b.writeln('TEXT 300,$bottomY,"1",0,1,1,"$priceStr"');
+      final s = sku.length > 22 ? '${sku.substring(0, 21)}>' : sku;
+      b.writeln('TEXT ${sh ? 210 : 245},$my,"2",90,1,1,"SKU: $s"');
     }
 
-    var detailY = bottomY + 16;
-    for (final e in details.entries) {
-      if (e.key.trim().isEmpty) continue;
-      b.writeln('TEXT 10,$detailY,"1",0,1,1,"${e.key}: ${e.value}"');
-      detailY += 14;
+    if (showPrice) {
+      b.writeln(
+          'TEXT ${sh ? 175 : 210},$my,"2",90,1,1,"MRP: Rs. ${price.toStringAsFixed(2)}"');
+    }
+
+    {
+      int x = sh ? 140 : 175;
+      int n = 0;
+      for (final e in details.entries) {
+        if (n >= 2) break;
+        if (e.key.trim().isEmpty) continue;
+        final line = '${e.key}: ${e.value}';
+        final s = line.length > 22 ? '${line.substring(0, 21)}>' : line;
+        b.writeln('TEXT $x,$my,"2",90,1,1,"$s"');
+        x -= 35;
+        n++;
+      }
     }
 
     b.writeln('PRINT 1,1');
     return b.toString();
   }
 
-  // 40 × 20 mm — compact layout for small tags and accessories
+  // ── 40 × 20 mm  (320 × 160 dots @203 DPI) ───────────────────────────────
   static String _buildSmall({
     required String name,
     required String barcode,
@@ -165,7 +198,6 @@ class TsplPrinter {
     String modeLine = '',
   }) {
     final b = StringBuffer();
-
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 40 mm, 20 mm');
     b.writeln('GAP 2 mm, 0 mm');
@@ -173,32 +205,41 @@ class TsplPrinter {
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
 
-    if (shopName.isNotEmpty) {
-      final sn = shopName.length > 32 ? shopName.substring(0, 32) : shopName;
-      b.writeln('TEXT 5,2,"1",0,1,1,"$sn"');
+    const int my = 20; // Added padding
+    const int barcodeY = 50; // Center-aligned barcode Y
+    final bool sh = shopName.isNotEmpty;
+
+    if (sh) {
+      final s =
+          shopName.length > 35 ? '${shopName.substring(0, 34)}>' : shopName;
+      b.writeln('TEXT 300,$my,"1",90,1,1,"$s"');
     }
 
-    final displayName = name.length > 36 ? '${name.substring(0, 35)}>' : name;
-    final nameY = shopName.isNotEmpty ? 13 : 2;
-    b.writeln('TEXT 5,$nameY,"1",0,1,1,"$displayName"');
+    {
+      final s = name.length > 35 ? '${name.substring(0, 34)}>' : name;
+      b.writeln('TEXT ${sh ? 280 : 300},$my,"1",90,1,1,"$s"');
+    }
 
-    final bcY = nameY + 12;
-    b.writeln('BARCODE 5,$bcY,"128",28,1,0,2,2,"$barcode"');
+    {
+      b.writeln(
+          'BARCODE ${sh ? 240 : 260},$barcodeY,"128",28,1,90,2,2,"$barcode"');
+    }
 
-    final bottomY = bcY + 34;
     if (showSku && sku.isNotEmpty) {
-      b.writeln('TEXT 5,$bottomY,"1",0,1,1,"SKU: $sku"');
+      final s = sku.length > 20 ? '${sku.substring(0, 19)}>' : sku;
+      b.writeln('TEXT ${sh ? 180 : 200},$my,"1",90,1,1,"SKU:$s"');
     }
+
     if (showPrice) {
-      final priceStr = 'Rs.${price.toStringAsFixed(2)}';
-      b.writeln('TEXT 240,$bottomY,"1",0,1,1,"$priceStr"');
+      b.writeln(
+          'TEXT ${sh ? 160 : 180},$my,"1",90,1,1,"MRP: Rs.${price.toStringAsFixed(2)}"');
     }
 
     b.writeln('PRINT 1,1');
     return b.toString();
   }
 
-  // 60 × 40 mm — spacious layout for hang tags and boxed items
+  // ── 60 × 40 mm  (480 × 320 dots @203 DPI) ───────────────────────────────
   static String _buildLarge({
     required String name,
     required String barcode,
@@ -211,7 +252,6 @@ class TsplPrinter {
     String modeLine = '',
   }) {
     final b = StringBuffer();
-
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 60 mm, 40 mm');
     b.writeln('GAP 2 mm, 0 mm');
@@ -219,32 +259,61 @@ class TsplPrinter {
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
 
-    if (shopName.isNotEmpty) {
-      final sn = shopName.length > 58 ? shopName.substring(0, 58) : shopName;
-      b.writeln('TEXT 10,2,"1",0,1,1,"$sn"');
+    // my controls top padding for all text lines (moved from 20 -> 40 for left padding effect)
+    const int my = 40;
+
+    // barcodeY controls centering for ONLY barcode & barcode number
+    // Height is 320 dots; centering a ~100-dot barcode line places it around Y = 110
+    const int barcodeY = 110;
+
+    final bool sh = shopName.isNotEmpty;
+
+    // 1. SHOP NAME — Font "3"
+    if (sh) {
+      final s =
+          shopName.length > 22 ? '${shopName.substring(0, 21)}>' : shopName;
+      b.writeln('TEXT 450,$my,"3",90,1,1,"$s"');
     }
 
-    final displayName = name.length > 55 ? '${name.substring(0, 54)}>' : name;
-    final nameY = shopName.isNotEmpty ? 18 : 5;
-    b.writeln('TEXT 10,$nameY,"2",0,1,1,"$displayName"');
+    // 2. PRODUCT NAME — Font "3"
+    {
+      final s = name.length > 22 ? '${name.substring(0, 21)}>' : name;
+      b.writeln('TEXT ${sh ? 405 : 450},$my,"3",90,1,1,"$s"');
+    }
 
-    final bcY = nameY + 22;
-    b.writeln('BARCODE 10,$bcY,"128",60,1,0,2,2,"$barcode"');
+    // 3. BARCODE — Centered vertically at barcodeY = 110
+    {
+      final int bcX = sh ? 335 : 380;
+      b.writeln('BARCODE $bcX,$barcodeY,"128",45,1,90,2,2,"$barcode"');
+    }
 
-    final bottomY = bcY + 76;
+    // 4. SKU NUMBER — Font "2"
     if (showSku && sku.isNotEmpty) {
-      b.writeln('TEXT 10,$bottomY,"1",0,1,1,"SKU: $sku"');
-    }
-    if (showPrice) {
-      final priceStr = 'Rs.${price.toStringAsFixed(2)}';
-      b.writeln('TEXT 380,$bottomY,"1",0,1,1,"$priceStr"');
+      final int skuX = sh ? 230 : 275;
+      final s = sku.length > 26 ? '${sku.substring(0, 25)}>' : sku;
+      b.writeln('TEXT $skuX,$my,"2",90,1,1,"SKU: $s"');
     }
 
-    var detailY = bottomY + 16;
-    for (final e in details.entries) {
-      if (e.key.trim().isEmpty) continue;
-      b.writeln('TEXT 10,$detailY,"1",0,1,1,"${e.key}: ${e.value}"');
-      detailY += 14;
+    // 5. MRP — Font "2"
+    if (showPrice) {
+      final int mrpX = sh ? 190 : 235;
+      b.writeln(
+          'TEXT $mrpX,$my,"2",90,1,1,"MRP: Rs. ${price.toStringAsFixed(2)}"');
+    }
+
+    // 6. DETAILS — Font "2" (Max 2 lines)
+    {
+      int x = sh ? 150 : 195;
+      int n = 0;
+      for (final e in details.entries) {
+        if (n >= 2) break;
+        if (e.key.trim().isEmpty) continue;
+        final line = '${e.key}: ${e.value}';
+        final s = line.length > 26 ? '${line.substring(0, 25)}>' : line;
+        b.writeln('TEXT $x,$my,"2",90,1,1,"$s"');
+        x -= 38;
+        n++;
+      }
     }
 
     b.writeln('PRINT 1,1');
@@ -278,8 +347,6 @@ class TsplPrinter {
     await socket.close();
   }
 
-  // Linux: CUPS queue name (no leading '/') → lp -d queue -o raw file
-  //        device path (/dev/usb/lp*) → write bytes directly
   static Future<void> _sendLinuxUsb(String path, String tspl) async {
     if (!path.startsWith('/')) {
       await _sendCups(path, tspl);
@@ -307,8 +374,8 @@ class TsplPrinter {
         '${Directory.systemTemp.path}/pl_${DateTime.now().millisecondsSinceEpoch}.tspl';
     await File(tempPath).writeAsString(tspl);
     try {
-      final result = await Process.run(
-          'lp', ['-d', queueName, '-o', 'raw', tempPath]);
+      final result =
+          await Process.run('lp', ['-d', queueName, '-o', 'raw', tempPath]);
       if (result.exitCode != 0) {
         throw Exception('lp failed (${result.exitCode}): ${result.stderr}');
       }
@@ -319,8 +386,6 @@ class TsplPrinter {
     }
   }
 
-  // Windows: send TSPL bytes via the Win32 spooler API (OpenPrinter/WritePrinter).
-  // printerName is the installed printer display name (e.g. 'TVS LP 46 DLITE').
   static Future<void> _sendWindowsUsb(String printerName, String tspl) async {
     final log = PrinterDiscovery.instance.addLog;
     final ts = DateTime.now().millisecondsSinceEpoch;
@@ -333,14 +398,18 @@ class TsplPrinter {
     await File(tmpPs).writeAsString(_winSpoolerScript(safeName, safeBin));
     try {
       final r = await Process.run('powershell', [
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-        '-File', tmpPs,
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        tmpPs,
       ]);
       final out = (r.stdout as String).trim();
       final err = (r.stderr as String).trim();
       log('Win print: PS exit=${r.exitCode}'
           '${out.isNotEmpty ? ' stdout="$out"' : ''}'
-          '${err.isNotEmpty ? ' stderr="$err"' : ''}');
+          '${err.isNotEmpty ? ': $err' : ''}');
       if (r.exitCode != 0) {
         throw Exception('Windows print failed (exit ${r.exitCode})'
             '${err.isNotEmpty ? ': $err' : ''}');
