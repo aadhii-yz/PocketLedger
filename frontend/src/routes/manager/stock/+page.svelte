@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
@@ -40,16 +38,6 @@
     ArcElement,
     LinearScale,
   );
-
-  const menuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: Users, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
 
   const COLORS = ["#8b2635", "#d4af37", "#c9b88d", "#a0522d", "#cd853f"];
 
@@ -172,10 +160,7 @@
   <title>Stock Analysis - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Manager" />
 
-  <FluidLayout>
     {#if loading}
       <LoadingSpinner />
     {:else}
@@ -374,5 +359,4 @@
         {/if}
       </Card>
     {/if}
-  </FluidLayout>
-</div>
+

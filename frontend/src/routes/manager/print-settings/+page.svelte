@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import Input from "$lib/components/Input.svelte";
@@ -21,16 +19,6 @@
   import { PrintSettingsSchema, firstError } from "$lib/schemas";
   import { listQZPrinters } from "$lib/print";
   import { onMount } from "svelte";
-
-  const menuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: Users, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
 
   let loading = $state(true);
   let saving = $state(false);
@@ -137,9 +125,7 @@
   );
 </script>
 
-<div class="flex h-screen overflow-hidden bg-background">
-  <ImprovedSidebar {menuItems} userRole="Manager" />
-  <FluidLayout>
+
     <PageHeader
       title="Print Settings"
       subtitle="Configure receipt settings and printer names for QZ Tray"
@@ -463,5 +449,4 @@
         </div>
       </div>
     {/if}
-  </FluidLayout>
-</div>
+

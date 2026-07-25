@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import {
@@ -24,11 +22,6 @@
   import { printReceipt, loadPrintSettings } from "$lib/print";
   import { onMount, onDestroy } from "svelte";
   import { slide, fade } from "svelte/transition";
-
-  const menuItems = [
-    { label: "Billing", icon: Receipt, path: "/billing" },
-    { label: "Bill History", icon: History, path: "/billing/history" },
-  ];
 
   interface Product {
     id: string;
@@ -372,10 +365,7 @@
   <title>Point of Sale - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Billing" />
 
-  <FluidLayout maxWidth="full">
     <div class="mb-4">
       <h1 class="text-2xl md:text-3xl lg:text-4xl">Point of Sale</h1>
       <p class="text-muted-foreground text-sm md:text-base">
@@ -781,5 +771,4 @@
         {/if}
       </div>
     </Card>
-  </FluidLayout>
-</div>
+

@@ -15,7 +15,7 @@
 </script>
 
 <main
-  class="flex-1 w-full p-4 md:p-6 lg:p-8 fabric-pattern min-h-screen overflow-x-hidden transition-all duration-300"
+  class="flex-1 w-full p-4 md:p-6 lg:p-8 fabric-pattern min-h-screen overflow-x-hidden"
 >
   <div class="{maxWidthClass[maxWidth]} mx-auto w-full">
     {#if children}

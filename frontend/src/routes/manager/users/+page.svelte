@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import Input from "$lib/components/Input.svelte";
@@ -27,16 +25,6 @@
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
   import { Store, Printer } from "lucide-svelte";
-
-  const menuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: UsersIcon, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
 
   interface SystemUser {
     id: string;
@@ -253,9 +241,6 @@
   <title>User Management - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Manager" />
-
   {#snippet actionButton()}
     <Button
       icon={showAddForm ? X : Plus}
@@ -271,8 +256,6 @@
       {showAddForm ? "Cancel" : "Add User"}
     </Button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title="User Management"
       subtitle="Manage system users and permissions"
@@ -434,8 +417,7 @@
         <DataTable data={users} {columns} {cell} sortable paginated pageSize={20} />
       {/if}
     </Card>
-  </FluidLayout>
-</div>
+
 
 {#if showPasswordChange && passwordChangeUser}
   <div

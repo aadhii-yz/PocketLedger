@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
   import LoadingSpinner from "$lib/components/LoadingSpinner.svelte";
@@ -29,30 +27,6 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { onMount } from "svelte";
-
-  const role = (pb.authStore.record as any)?.role ?? "";
-
-  const managerMenuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: Users, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
-
-  const stockMenuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-    { label: "Shop Stats", icon: TrendingUp, path: "/stats/overview" },
-  ];
-
-  const menuItems = role === "stock_entry" ? stockMenuItems : managerMenuItems;
-  const sidebarRole = role === "stock_entry" ? "Stock Manager" : "Manager";
 
   interface DashboardStats {
     today_revenue: number;
@@ -190,10 +164,7 @@
   <title>{shopName} Stats — My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole={sidebarRole} />
 
-  <FluidLayout>
     <div class="mb-6">
       <button
         onclick={() => goto("/stats/overview")}
@@ -385,5 +356,4 @@
         {/if}
       </Card>
     {/if}
-  </FluidLayout>
-</div>
+

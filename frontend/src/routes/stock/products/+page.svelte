@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import Input from "$lib/components/Input.svelte";
@@ -37,14 +35,6 @@
     TrendingUp,
     Receipt,
   } from "lucide-svelte";
-
-  const menuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-  ];
 
   interface Product {
     id: string;
@@ -464,9 +454,6 @@
   <title>Product Management - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Stock Manager" />
-
   {#snippet actionButton()}
     <Button
       icon={showAddForm ? X : Plus}
@@ -482,8 +469,6 @@
       {showAddForm ? "Cancel" : "Add Product"}
     </Button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title="Product Management"
       subtitle="Manage product catalog and barcodes"
@@ -995,8 +980,6 @@
         <DataTable data={filteredProducts} {columns} {cell} sortable paginated pageSize={20} />
       {/if}
     </Card>
-  </FluidLayout>
-</div>
 
 <!-- Print Copies Dialog -->
 {#if showPrintDialog && printTargetProduct}

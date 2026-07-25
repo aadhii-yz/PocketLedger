@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import DataTable from "$lib/components/DataTable.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
@@ -17,14 +15,6 @@
   } from "lucide-svelte";
   import { pb, customFetch } from "$lib/pb";
   import { onMount } from "svelte";
-
-  const menuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-  ];
 
   interface Shop {
     id: string;
@@ -124,10 +114,7 @@
   <title>Shop Stock — My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Stock Manager" />
 
-  <FluidLayout>
     <PageHeader
       title="Shop Stock Levels"
       subtitle="View current stock at each shop"
@@ -235,5 +222,4 @@
         {/if}
       </Card>
     {/if}
-  </FluidLayout>
-</div>
+

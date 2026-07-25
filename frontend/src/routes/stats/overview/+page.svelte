@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import Input from "$lib/components/Input.svelte";
@@ -33,28 +31,6 @@
 
   const role = (pb.authStore.record as any)?.role ?? "";
   const canManageShops = role === "admin" || role === "manager";
-
-  const managerMenuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: Users, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
-
-  const stockMenuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-    { label: "Shop Stats", icon: TrendingUp, path: "/stats/overview" },
-  ];
-
-  const menuItems = role === "stock_entry" ? stockMenuItems : managerMenuItems;
-  const sidebarRole = role === "stock_entry" ? "Stock Manager" : "Manager";
 
   interface ShopStats {
     id: string;
@@ -245,10 +221,7 @@
   <title>Shop Overview — My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole={sidebarRole} />
 
-  <FluidLayout>
     <div class="flex items-start justify-between mb-6">
       <div>
         <h1 class="text-2xl md:text-3xl lg:text-4xl">Shop Overview</h1>
@@ -450,5 +423,4 @@
         />
       {/if}
     </Card>
-  </FluidLayout>
-</div>
+

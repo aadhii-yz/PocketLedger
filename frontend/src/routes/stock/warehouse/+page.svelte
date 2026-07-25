@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
   import Button from "$lib/components/Button.svelte";
@@ -27,14 +25,6 @@
   import { StockAdjustFormSchema, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-
-  const menuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-  ];
 
   interface WarehouseStock {
     stockId: string;
@@ -262,9 +252,6 @@
   <title>Warehouse — My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Stock Manager" />
-
   {#snippet addBtn()}
     <Button
       icon={showAddForm ? X : Plus}
@@ -279,8 +266,6 @@
       {showAddForm ? "Cancel" : "Add Stock"}
     </Button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title={warehouseName}
       subtitle="Warehouse stock levels and entry"
@@ -515,5 +500,4 @@
         <DataTable data={filteredStock} {columns} {cell} sortable paginated pageSize={15} />
       {/if}
     </Card>
-  </FluidLayout>
-</div>
+

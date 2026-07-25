@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
@@ -19,16 +17,6 @@
   import { Store, Printer, AlertCircle } from "lucide-svelte";
   import { pb } from "$lib/pb";
   import { startOfMonth, endOfMonth, subDays, format } from "date-fns";
-
-  const menuItems = [
-    { label: "Dashboard", icon: LayoutDashboard, path: "/manager" },
-    { label: "Sales Analysis", icon: TrendingUp, path: "/manager/sales" },
-    { label: "Stock Analysis", icon: Package, path: "/manager/stock" },
-    { label: "Shop Overview", icon: Store, path: "/stats/overview" },
-    { label: "Reports", icon: FileText, path: "/manager/reports" },
-    { label: "Users", icon: Users, path: "/manager/users" },
-    { label: "Print Settings", icon: Printer, path: "/manager/print-settings" },
-  ];
 
   const MONTHS = [
     "January",
@@ -273,10 +261,7 @@
   <title>Reports - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Manager" />
 
-  <FluidLayout>
     <PageHeader
       title="Reports"
       subtitle="Download business reports and analytics"
@@ -479,5 +464,4 @@
         </div>
       </div>
     </Card>
-  </FluidLayout>
-</div>
+

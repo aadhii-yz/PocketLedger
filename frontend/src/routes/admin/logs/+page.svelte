@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import LoadingSpinner from "$lib/components/LoadingSpinner.svelte";
@@ -14,11 +12,6 @@
   import { pb } from "$lib/pb";
   import { onMount } from "svelte";
   import { fade } from "svelte/transition";
-
-  const menuItems = [
-    { label: "Users", icon: Users, path: "/admin/users" },
-    { label: "System Logs", icon: Activity, path: "/admin/logs" },
-  ];
 
   interface ActivityLog {
     id: string;
@@ -120,9 +113,6 @@
   <title>Activity Logs - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Admin" />
-
   {#snippet actionButton()}
     <button
       onclick={loadLogs}
@@ -132,8 +122,6 @@
       <RotateCw class="w-5 h-5 text-muted-foreground" />
     </button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title="Activity Logs"
       subtitle="Recent billing and stock operations"
@@ -294,5 +282,4 @@
         </div>
       {/if}
     </Card>
-  </FluidLayout>
-</div>
+

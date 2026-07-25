@@ -1,7 +1,5 @@
 <script lang="ts">
   import DataTable from "$lib/components/DataTable.svelte";
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import Button from "$lib/components/Button.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
@@ -27,14 +25,6 @@
   import { TransferFormSchema, type Location, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-
-  const menuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-  ];
 
   interface TransferItem {
     product_id: string;
@@ -285,9 +275,6 @@
   <title>Stock Transfers — My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Manager" />
-
   {#snippet createBtn()}
     <Button
       icon={showCreateForm ? X : Plus}
@@ -299,8 +286,6 @@
       {showCreateForm ? "Cancel" : "New Transfer"}
     </Button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title="Stock Transfers"
       subtitle="Move stock between warehouse and shops"
@@ -590,5 +575,4 @@
         />
       {/if}
     </Card>
-  </FluidLayout>
-</div>
+

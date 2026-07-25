@@ -1,6 +1,4 @@
 <script lang="ts">
-  import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
-  import FluidLayout from "$lib/components/FluidLayout.svelte";
   import Card from "$lib/components/Card.svelte";
   import StatCard from "$lib/components/StatCard.svelte";
   import Button from "$lib/components/Button.svelte";
@@ -26,14 +24,6 @@
   import { slide, fade } from "svelte/transition";
 
   import { ArrowLeftRight, Store, Warehouse, Receipt } from "lucide-svelte";
-
-  const menuItems = [
-    { label: "Product Management", icon: ShoppingBag, path: "/stock/products" },
-    { label: "Stock Management", icon: Package, path: "/stock/inventory" },
-    { label: "Warehouse", icon: Warehouse, path: "/stock/warehouse" },
-    { label: "Shop Stock", icon: Store, path: "/stock/shops" },
-    { label: "Transfers", icon: ArrowLeftRight, path: "/stock/transfers" },
-  ];
 
   interface StockProduct {
     id: string;
@@ -393,9 +383,6 @@
   <title>Stock Management - My Garments</title>
 </svelte:head>
 
-<div class="flex min-h-screen bg-background">
-  <ImprovedSidebar {menuItems} userRole="Stock Manager" />
-
   {#snippet addStockBtn()}
     <Button
       icon={showAddForm ? X : Plus}
@@ -410,8 +397,6 @@
       {showAddForm ? "Cancel" : "Add Stock"}
     </Button>
   {/snippet}
-
-  <FluidLayout>
     <PageHeader
       title="Stock Management"
       subtitle="Manage inventory quantities"
@@ -835,5 +820,4 @@
         </Card>
       </div>
     {/if}
-  </FluidLayout>
-</div>
+
