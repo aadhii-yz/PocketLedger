@@ -68,7 +68,7 @@ class PrintServer {
 
       await TsplPrinter.printBarcode(
         connection: conn,
-        template: body['label_template'] as String? ?? 'standard',
+        template: SettingsService.instance.labelTemplate,
         name: body['name'] as String? ?? '',
         barcode: body['barcode'] as String? ?? '',
         sku: body['sku'] as String? ?? '',

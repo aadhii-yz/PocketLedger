@@ -309,6 +309,53 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // ── Thermal Transfer toggle ──────────────────────────────────────────────
+
+  Future<void> _toggleThermalTransfer(bool enabled) async {
+    final s = SettingsService.instance;
+    s.thermalTransfer = enabled;
+    await s.save();
+    if (mounted) setState(() {});
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          enabled
+              ? 'Thermal Transfer ON — SET RIBBON ON sent'
+              : 'Direct Thermal ON — SET RIBBON OFF sent',
+        ),
+        duration: const Duration(seconds: 2),
+      ));
+    }
+
+    // Send the SET RIBBON command to the printer immediately so the change
+    // takes effect without needing a test print.
+    final conn = s.barcodeConnection;
+    if (conn != null) {
+      final d = PrinterDiscovery.instance;
+      d.addLog('SET RIBBON ${enabled ? "ON" : "OFF"} (${enabled ? "thermal transfer" : "direct thermal"})');
+      try {
+        await TsplPrinter.setPrintMode(
+          connection: conn,
+          thermalTransfer: enabled,
+        );
+        d.addLog('SET RIBBON: OK');
+      } catch (e) {
+        d.addLog('SET RIBBON: FAIL $e');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Printer command failed: $e'),
+            duration: const Duration(seconds: 3),
+          ));
+        }
+      }
+    }
+
+    if (Platform.isAndroid) {
+      FlutterBackgroundService().invoke('reload_settings');
+    }
+  }
+
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
@@ -432,7 +479,129 @@ class _HomeScreenState extends State<HomeScreen> {
               onSaveManual: _setBarcodeManual,
             ),
 
-            const SizedBox(height: 24),
+            // Barcode Label Size & Print Mode
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Barcode Label Settings',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15)),
+                    const SizedBox(height: 12),
+                    const Text('Label size',
+                        style: TextStyle(fontSize: 13, color: Colors.grey)),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: SettingsService.instance.labelTemplate,
+                      items: const [
+                        DropdownMenuItem(
+                            value: 'small',
+                            child: Text('Small (40 × 20 mm)')),
+                        DropdownMenuItem(
+                            value: 'standard',
+                            child: Text('Standard (50 × 30 mm)')),
+                        DropdownMenuItem(
+                            value: 'large',
+                            child: Text('Large (60 × 40 mm)')),
+                      ],
+                      onChanged: (val) async {
+                        if (val == null) return;
+                        SettingsService.instance.labelTemplate = val;
+                        await SettingsService.instance.save();
+                        if (mounted) setState(() {});
+                        if (Platform.isAndroid) {
+                          FlutterBackgroundService()
+                              .invoke('reload_settings');
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Set this to match the label roll loaded in your printer.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const Divider(height: 24),
+                    // ── Print mode ────────────────────────────────────────
+                    // Active status badge
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: SettingsService.instance.thermalTransfer
+                            ? Colors.blue.shade50
+                            : Colors.green.shade50,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle,
+                            size: 16,
+                            color: SettingsService.instance.thermalTransfer
+                                ? Colors.blue
+                                : Colors.green,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            SettingsService.instance.thermalTransfer
+                                ? 'Using Thermal Transfer'
+                                : 'Using Direct Thermal',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                              color: SettingsService.instance.thermalTransfer
+                                  ? Colors.blue.shade700
+                                  : Colors.green.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Thermal Transfer',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w500,
+                                      fontSize: 14)),
+                              Text(
+                                SettingsService.instance.thermalTransfer
+                                    ? 'Uses ribbon — for synthetic / durable labels'
+                                    : 'No ribbon — for standard paper labels',
+                                style: const TextStyle(
+                                    fontSize: 12, color: Colors.grey),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: SettingsService.instance.thermalTransfer,
+                          onChanged: _toggleThermalTransfer,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'SET RIBBON command is sent to the printer immediately '
+                      'when toggled, and is also embedded in every label print job.',
+                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
 
             // Debug logs
             _DebugLogPanel(logs: d.logs, onClear: d.clearLogs),

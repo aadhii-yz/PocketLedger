@@ -27,6 +27,7 @@ class _WebScreenState extends State<WebScreen> {
         if (conn == null) return;
         await TsplPrinter.printBarcode(
           connection: conn,
+          template: s.labelTemplate,
           name: data['name'] as String? ?? '',
           barcode: data['barcode'] as String? ?? '',
           sku: data['sku'] as String? ?? '',

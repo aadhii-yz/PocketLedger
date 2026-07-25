@@ -12,6 +12,8 @@ class SettingsService {
   String barcodeUsbPath = '';
   String barcodePrinterIp = '';
   int barcodePrinterPort = 9100;
+  String labelTemplate = 'standard';
+  bool thermalTransfer = false;
   String receiptPrinterIp = '';
   int receiptPrinterPort = 9100;
   int serverPort = 8765;
@@ -40,6 +42,8 @@ class SettingsService {
     barcodeUsbPath = p.getString('barcode_usb_path') ?? '';
     barcodePrinterIp = p.getString('barcode_ip') ?? '';
     barcodePrinterPort = p.getInt('barcode_port') ?? 9100;
+    labelTemplate = p.getString('label_template') ?? 'standard';
+    thermalTransfer = p.getBool('thermal_transfer') ?? false;
     receiptPrinterIp = p.getString('receipt_ip') ?? '';
     receiptPrinterPort = p.getInt('receipt_port') ?? 9100;
     serverPort = p.getInt('server_port') ?? 8765;
@@ -53,6 +57,8 @@ class SettingsService {
     await p.setString('barcode_usb_path', barcodeUsbPath);
     await p.setString('barcode_ip', barcodePrinterIp);
     await p.setInt('barcode_port', barcodePrinterPort);
+    await p.setString('label_template', labelTemplate);
+    await p.setBool('thermal_transfer', thermalTransfer);
     await p.setString('receipt_ip', receiptPrinterIp);
     await p.setInt('receipt_port', receiptPrinterPort);
     await p.setInt('server_port', serverPort);

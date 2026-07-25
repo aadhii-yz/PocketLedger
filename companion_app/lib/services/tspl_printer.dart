@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'printer_connection.dart';
 import 'printer_discovery.dart';
+import 'settings_service.dart';
 
 // TSPL commands for TVS LP 46 dlite (203 DPI, 1mm = 8 dots)
 // Default label: 50mm x 30mm with 2mm gap
@@ -19,6 +21,7 @@ class TsplPrinter {
   }) async {
     final cmds = _buildLabel(
       template,
+      thermalTransfer: SettingsService.instance.thermalTransfer,
       name: name,
       barcode: barcode,
       sku: sku,
@@ -31,8 +34,27 @@ class TsplPrinter {
     await _sendToConnection(connection, cmds);
   }
 
+  /// Send a standalone SET RIBBON command to configure Direct Thermal vs
+  /// Thermal Transfer. This is called immediately when the user toggles the
+  /// switch in settings so the printer responds right away.
+  static Future<void> setPrintMode({
+    required PrinterConnection connection,
+    required bool thermalTransfer,
+  }) async {
+    final value = thermalTransfer ? 'ON' : 'OFF';
+    final cmds = 'SET RIBBON $value\r\n';
+    debugPrint('[TsplPrinter] SET RIBBON $value (${thermalTransfer ? "thermal transfer" : "direct thermal"})');
+    await _sendToConnection(connection, cmds);
+  }
+
+  static String _modeCommand(bool thermalTransfer) {
+    final value = thermalTransfer ? 'ON' : 'OFF';
+    return 'SET RIBBON $value\r\n';
+  }
+
   static Future<void> testPrint({required PrinterConnection connection}) async {
-    const cmds = 'SIZE 50 mm, 30 mm\r\n'
+    final cmds = '${_modeCommand(SettingsService.instance.thermalTransfer)}'
+        'SIZE 50 mm, 30 mm\r\n'
         'GAP 2 mm, 0 mm\r\n'
         'DIRECTION 0\r\n'
         'CLS\r\n'
@@ -53,24 +75,27 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     Map<String, String> details = const {},
+    bool thermalTransfer = false,
   }) {
+    final modeLine = _modeCommand(thermalTransfer);
     switch (template) {
       case 'small':
         return _buildSmall(
           name: name, barcode: barcode, sku: sku, price: price,
           showSku: showSku, showPrice: showPrice, shopName: shopName,
+          modeLine: modeLine,
         );
       case 'large':
         return _buildLarge(
           name: name, barcode: barcode, sku: sku, price: price,
           showSku: showSku, showPrice: showPrice, shopName: shopName,
-          details: details,
+          details: details, modeLine: modeLine,
         );
       default:
         return _buildStandard(
           name: name, barcode: barcode, sku: sku, price: price,
           showSku: showSku, showPrice: showPrice, shopName: shopName,
-          details: details,
+          details: details, modeLine: modeLine,
         );
     }
   }
@@ -85,9 +110,11 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     Map<String, String> details = const {},
+    String modeLine = '',
   }) {
     final b = StringBuffer();
 
+    if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 50 mm, 30 mm');
     b.writeln('GAP 2 mm, 0 mm');
     b.writeln('DIRECTION 0');
@@ -135,9 +162,11 @@ class TsplPrinter {
     bool showSku = true,
     bool showPrice = true,
     String shopName = '',
+    String modeLine = '',
   }) {
     final b = StringBuffer();
 
+    if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 40 mm, 20 mm');
     b.writeln('GAP 2 mm, 0 mm');
     b.writeln('DIRECTION 0');
@@ -179,9 +208,11 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     Map<String, String> details = const {},
+    String modeLine = '',
   }) {
     final b = StringBuffer();
 
+    if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 60 mm, 40 mm');
     b.writeln('GAP 2 mm, 0 mm');
     b.writeln('DIRECTION 0');
