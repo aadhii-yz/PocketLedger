@@ -75,6 +75,12 @@ func ensureUsersExtended(app core.App) error {
 
 	changed := false
 
+	manageRule := "@request.auth.role = 'admin' || @request.auth.role = 'manager'"
+	if col.ManageRule == nil || *col.ManageRule != manageRule {
+		col.ManageRule = &manageRule
+		changed = true
+	}
+
 	if col.Fields.GetByName("role") == nil {
 		col.Fields.Add(&core.SelectField{
 			Name:      "role",

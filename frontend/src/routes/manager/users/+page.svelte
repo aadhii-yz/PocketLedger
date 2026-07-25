@@ -20,8 +20,9 @@
     Mail,
     Shield,
     AlertCircle,
+    Lock,
   } from "lucide-svelte";
-  import { pb } from "$lib/pb";
+  import { pb, customFetch } from "$lib/pb";
   import { UserFormSchema, UserCreateFormSchema, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
@@ -69,11 +70,59 @@
     assignedShop: "",
   });
 
+  // Password change dialog (triggered from actions column)
+  let showPasswordChange = $state(false);
+  let passwordChangeUser = $state<SystemUser | null>(null);
+  let passwordChange = $state({
+    newPassword: "",
+    confirmPassword: "",
+    saving: false,
+    error: "",
+  });
+
+  function openPasswordChange(user: SystemUser) {
+    passwordChangeUser = user;
+    passwordChange = { newPassword: "", confirmPassword: "", saving: false, error: "" };
+    showPasswordChange = true;
+  }
+
+  function closePasswordChange() {
+    showPasswordChange = false;
+    passwordChangeUser = null;
+    passwordChange = { newPassword: "", confirmPassword: "", saving: false, error: "" };
+  }
+
+  async function doPasswordChange() {
+    passwordChange.error = "";
+    if (!passwordChange.newPassword || passwordChange.newPassword.length < 6) {
+      passwordChange.error = "Password must be at least 6 characters";
+      return;
+    }
+    if (passwordChange.newPassword !== passwordChange.confirmPassword) {
+      passwordChange.error = "Passwords do not match";
+      return;
+    }
+    if (!passwordChangeUser) return;
+    passwordChange.saving = true;
+    try {
+      await pb.collection("users").update(passwordChangeUser.id, {
+        password: passwordChange.newPassword,
+        passwordConfirm: passwordChange.confirmPassword,
+      });
+      await loadUsers();
+      closePasswordChange();
+    } catch (e: any) {
+      passwordChange.error = e.message || "Failed to change password";
+    } finally {
+      passwordChange.saving = false;
+    }
+  }
+
   async function loadUsers() {
     try {
       loading = true;
       const [records, shopRecords] = await Promise.all([
-        pb.collection("users").getFullList({ sort: "created" }),
+        customFetch("/users"),
         pb
           .collection("locations")
           .getFullList({ filter: "type = 'shop'", sort: "name" }),
@@ -141,10 +190,6 @@
           role: parsed.data.role,
           assigned_shop: needsShop ? parsed.data.assignedShop || null : null,
         };
-        if (parsed.data.password) {
-          data.password = parsed.data.password;
-          data.passwordConfirm = parsed.data.password;
-        }
         await pb.collection("users").update(editingUser.id, data);
       } else {
         await pb.collection("users").create({
@@ -305,14 +350,14 @@
                 </div>
               {/if}
 
-              <Input
-                label={editingUser
-                  ? "New Password (leave blank to keep current)"
-                  : "Password"}
-                type="password"
-                bind:value={formData.password}
-                required={!editingUser}
-              />
+              {#if !editingUser}
+                <Input
+                  label="Password"
+                  type="password"
+                  bind:value={formData.password}
+                  required
+                />
+              {/if}
             </div>
 
             <div class="flex gap-3">
@@ -355,14 +400,23 @@
               <button
                 onclick={() => handleEdit(row)}
                 class="p-2 hover:bg-muted rounded transition-colors"
+                title="Edit user"
               >
                 <Edit class="w-4 h-4 text-primary" />
+              </button>
+              <button
+                onclick={() => openPasswordChange(row)}
+                class="p-2 hover:bg-muted rounded transition-colors"
+                title="Change password"
+              >
+                <Lock class="w-4 h-4 text-amber-600" />
               </button>
               <button
                 onclick={() => handleDelete(row.id)}
                 disabled={row.role === "admin" &&
                   users.filter((u) => u.role === "admin").length === 1}
                 class="p-2 hover:bg-muted rounded transition-colors"
+                title="Delete user"
               >
                 <Trash2
                   class="w-4 h-4 {row.role === 'admin' &&
@@ -382,3 +436,58 @@
     </Card>
   </FluidLayout>
 </div>
+
+{#if showPasswordChange && passwordChangeUser}
+  <div
+    class="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+    onclick={closePasswordChange}
+  >
+    <div
+      class="bg-background rounded-xl shadow-2xl p-5 w-full max-w-sm mx-4"
+      onclick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-modal="true"
+    >
+      <h3 class="text-lg font-semibold mb-1">Change Password</h3>
+      <p class="text-sm text-muted-foreground mb-4">
+        {passwordChangeUser.fullName || passwordChangeUser.email}
+      </p>
+
+      <div class="space-y-4">
+        <Input
+          label="New Password"
+          type="password"
+          bind:value={passwordChange.newPassword}
+        />
+        <Input
+          label="Confirm Password"
+          type="password"
+          bind:value={passwordChange.confirmPassword}
+        />
+
+        {#if passwordChange.error}
+          <p class="text-sm text-destructive">{passwordChange.error}</p>
+        {/if}
+
+        <div class="flex gap-3 pt-2">
+          <Button
+            type="button"
+            onclick={doPasswordChange}
+            disabled={passwordChange.saving}
+            class="flex-1"
+          >
+            {passwordChange.saving ? "Saving…" : "Set Password"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onclick={closePasswordChange}
+            class="flex-1"
+          >
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}

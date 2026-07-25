@@ -75,7 +75,8 @@ const _flutter = (): FlutterInAppWebView | undefined =>
 
 function _flutterPrintBarcode(
   product: { name: string; sku: string; barcode: string; selling_price: number; details?: Record<string, string> },
-  settings: PrintSettings
+  settings: PrintSettings,
+  copies: number = 1
 ): boolean {
   const ch = _flutter();
   if (!ch) return false;
@@ -89,6 +90,7 @@ function _flutterPrintBarcode(
     show_sku: settings.barcode_show_sku,
     show_price: settings.barcode_show_price,
     shop_name: settings.shop_name,
+    copies: copies,
   });
   return true;
 }
@@ -138,7 +140,8 @@ async function _companionAvailable(): Promise<boolean> {
 
 async function _companionPrintBarcode(
   product: { name: string; sku: string; barcode: string; selling_price: number; details?: Record<string, string> },
-  settings: PrintSettings
+  settings: PrintSettings,
+  copies: number = 1
 ): Promise<boolean> {
   if (!(await _companionAvailable())) return false;
   try {
@@ -154,6 +157,7 @@ async function _companionPrintBarcode(
         show_sku: settings.barcode_show_sku,
         show_price: settings.barcode_show_price,
         shop_name: settings.shop_name,
+        copies: copies,
       }),
       signal: AbortSignal.timeout(5000),
     });
@@ -623,6 +627,68 @@ function buildBarcodeHtml(
 </html>`;
 }
 
+function buildMultiBarcodeHtml(
+  product: {
+    name: string;
+    selling_price: number;
+    sku: string;
+    barcode: string;
+    details?: Record<string, string>;
+  },
+  settings: PrintSettings,
+  imgSrc: string,
+  copies: number
+): string {
+  const single = buildBarcodeHtml(product, settings, imgSrc);
+  // Extract just the inner label markup from the first body for repetition
+  const labelMatch = single.match(/<body>[\s\S]*?(<div class="label">[\s\S]*?<\/div>)[\s\S]*?<\/body>/i);
+  const labelHtml = labelMatch ? labelMatch[1] : '<p>Error generating label</p>';
+
+  const allLabels = Array.from({ length: copies }, () => labelHtml).join(
+    '\n<div style="page-break-after: always;"></div>\n'
+  );
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Barcodes (${copies} copies) - ${esc(product.name)}</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    background: #fff;
+    color: #000;
+    padding: 6mm;
+  }
+  .label {
+    text-align: center;
+    width: 64mm;
+    border: 1px solid #ccc;
+    padding: 4mm;
+    margin: 2mm auto;
+    page-break-inside: avoid;
+  }
+  .shop { font-size: 10px; font-weight: bold; margin-bottom: 3mm; letter-spacing: 0.5px; }
+  .barcode-img { width: 100%; height: auto; display: block; margin: 0 auto; }
+  .no-barcode { font-size: 12px; font-family: 'Courier New', monospace; letter-spacing: 3px; margin: 4mm 0; }
+  .product-name { font-size: 12px; font-weight: bold; margin-top: 3mm; }
+  .price { font-size: 16px; font-weight: bold; margin-top: 2mm; }
+  .sku { font-size: 9px; color: #555; margin-top: 2mm; }
+  .details { margin-top: 2mm; text-align: left; width: 100%; border-collapse: collapse; }
+  .details td { font-size: 9px; color: #333; padding: 0.5px 0; }
+  .details td:first-child { font-weight: bold; padding-right: 3px; white-space: nowrap; }
+  @page { margin: 0; }
+  @media print {
+    body { padding: 4mm; }
+    div[style*="page-break-after: always"] { page-break-after: always; }
+  }
+</style>
+</head>
+<body>\n${allLabels}\n</body>
+</html>`;
+}
+
 export async function printBarcode(
   product: {
     id: string;
@@ -632,10 +698,11 @@ export async function printBarcode(
     barcode: string;
     details?: Record<string, string>;
   },
-  settings: PrintSettings
+  settings: PrintSettings,
+  copies: number = 1
 ): Promise<void> {
-  if (_flutterPrintBarcode(product, settings)) return;
-  if (await _companionPrintBarcode(product, settings)) return;
+  if (_flutterPrintBarcode(product, settings, copies)) return;
+  if (await _companionPrintBarcode(product, settings, copies)) return;
 
   const token = pb.authStore.token;
 
@@ -653,7 +720,9 @@ export async function printBarcode(
     // label prints without barcode image
   }
 
-  const html = buildBarcodeHtml(product, settings, imgSrc);
+  const html = copies > 1
+    ? buildMultiBarcodeHtml(product, settings, imgSrc, copies)
+    : buildBarcodeHtml(product, settings, imgSrc);
 
   if (settings.label_printer) {
     const ok = await printHtmlViaQZ(html, settings.label_printer);

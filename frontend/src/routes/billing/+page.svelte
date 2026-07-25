@@ -651,6 +651,13 @@
                   >
                     <Plus class="w-5 h-5" />
                   </button>
+                  <button
+                    onclick={() => updateQuantity(item.product.id, 10)}
+                    disabled={item.quantity + 10 > item.product.quantity}
+                    class="w-12 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 text-sm font-medium"
+                  >
+                    +10
+                  </button>
                 </div>
                 <div class="text-right">
                   <p class="text-sm text-muted-foreground">Subtotal</p>

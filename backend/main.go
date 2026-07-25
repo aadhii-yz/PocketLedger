@@ -96,6 +96,10 @@ func main() {
 		g.GET("/stats/dashboard", handlers.Dashboard(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "pos", "stock_entry"))
 
+		// Users (email visibility bypass for non-superuser API requests)
+		g.GET("/users", handlers.ListUsers(app)).
+			BindFunc(middleware.RequireRole("admin", "manager"))
+
 		// System Logs
 		g.POST("/logs", handlers.CreateLog(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "pos", "stock_entry"))
