@@ -6,7 +6,7 @@ export const UserRoleSchema = z.enum(['admin', 'manager', 'pos', 'stock_entry'])
 export const LocationTypeSchema = z.enum(['warehouse', 'shop']);
 export const UnitSchema = z.enum(['piece', 'kg', 'litre', 'box']);
 export const StockMovementTypeSchema = z.enum([
-  'purchase', 'sale', 'adjustment', 'return', 'transfer_in', 'transfer_out',
+  'purchase', 'sale', 'adjustment', 'transfer_in', 'transfer_out',
 ]);
 export const TransferStatusSchema = z.enum(['pending', 'completed', 'cancelled']);
 export const PaymentMethodSchema = z.enum(['cash', 'card', 'upi', 'credit']);

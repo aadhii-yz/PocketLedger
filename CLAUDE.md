@@ -35,10 +35,11 @@ PocketLedger is a two-tier app: a Go/PocketBase backend serving a static SvelteK
 
 ### Backend (`backend/`)
 
-Built on [PocketBase](https://pocketbase.io/) (v0.37). PocketBase provides the SQLite database, auth, and a REST API. All custom business logic lives under `/api/custom/*`, registered in `main.go`.
+Built on [PocketBase](https://pocketbase.io/) (v0.39.9). PocketBase provides the SQLite database, auth, and a REST API. All custom business logic lives under `/api/custom/*`, registered in `main.go`.
 
 **Key design patterns:**
 - `collections/schema.go` — idempotent schema bootstrap. `CreateCollections` runs at startup and creates/extends PocketBase collections only if they don't exist. Each `ensure*` function uses a two-branch pattern: if the collection already exists, check for missing fields, tighten access rules, and add indexes; if not, create fresh. `EnsureDefaultLocations` runs after all schema setup to seed the default warehouse/shop and back-fill existing rows.
+- `collections/schema.go` — **`AutodateField` for `created` timestamps.** If a collection needs chronological sorting or filtering (e.g. `stock_movements`), add `&core.AutodateField{Name: "created", OnCreate: true}` in both the fresh-install and upgrade branches. Without an explicit field, PocketBase v0.39.x does not create a physical `created` column, and `FindRecordsByFilter` with `-created` sort (or any sort/filter referencing `created`) will fail with "unknown field" because the `RecordFieldResolver` can't find it in the field list. When adding the field to an existing collection, back-fill rows with `UPDATE ... SET created = datetime('now') WHERE created IS NULL OR created = ''` in `EnsureDefaultLocations`.
 - `handlers/` — one file per domain (billing, stock, barcode, stats, logs, locations, transfers). Each handler is a closure receiving `core.App`, returning a `func(*core.RequestEvent) error`.
 - `services/` — pure business logic with no HTTP concerns: `stats.go` runs raw SQL for dashboard/low-stock queries and provides `NextBillNumber`/`NextTransferNumber`; `barcode.go` generates Code128 PNG images.
 - `middleware/roles.go` — `RequireRole(...roles)` middleware checks the `role` field on the authenticated PocketBase user. Must be chained after `apis.RequireAuth()`.
@@ -52,7 +53,7 @@ Built on [PocketBase](https://pocketbase.io/) (v0.37). PocketBase provides the S
 **Roles:** `admin`, `manager`, `pos` (maps to `billing` on frontend), `stock_entry` (maps to `stock` on frontend). Access control is enforced both in PocketBase collection rules and via `RequireRole` middleware on custom routes.
 - `pos` users are restricted to their `assigned_shop` — billing loads only that shop's stock and sends `shop_id` from `assigned_shop`. The `bills` collection rule enforces this at the DB level: pos users can only create bills for their `assigned_shop`.
 - `manager` and `stock_entry` are unrestricted — they can adjust stock at any location, and access all transfer/stats routes. `assigned_shop` is not used for these roles.
-- `stock_entry` **cannot** update `stock` quantities directly via the PocketBase REST API (`PATCH /api/collections/stock/records/{id}`) — the collection `updateRule` is admin/manager only. All stock quantity changes must go through `POST /api/custom/stock/adjust`, which writes the `stock_movements` audit row. The adjust endpoint only accepts `type` values of `purchase | adjustment | return`; the other movement types (`sale`, `transfer_in`, `transfer_out`) are written exclusively by the billing and transfer handlers.
+- `stock_entry` **cannot** update `stock` quantities directly via the PocketBase REST API (`PATCH /api/collections/stock/records/{id}`) — the collection `updateRule` is admin/manager only. All stock quantity changes must go through `POST /api/custom/stock/adjust`, which writes the `stock_movements` audit row. The adjust endpoint only accepts `type` values of `purchase | adjustment`; the other movement types (`sale`, `transfer_in`, `transfer_out`) are written exclusively by the billing and transfer handlers.
 - `bill_items` and `stock_movements` have locked `createRule`s (pos/admin/manager and stock roles respectively) — direct REST inserts that bypass the custom handlers are rejected.
 
 **Bill numbering:** Sequential `INV-XXXX` via `services.NextBillNumber`. Transfer numbering: sequential `TRF-XXXX` via `services.NextTransferNumber`. Neither is gap-safe under concurrent writes — acceptable for single-store use.
@@ -79,6 +80,7 @@ Built on [PocketBase](https://pocketbase.io/) (v0.37). PocketBase provides the S
 | POST | `/transfers/create` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/complete` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/cancel` | admin, manager, stock_entry |
+| GET | `/stock/movements` | admin, manager, stock_entry |
 | GET | `/stats/dashboard` | all |
 | POST | `/logs` | all |
 | GET | `/logs` | admin |
@@ -211,4 +213,4 @@ npm run dev     # dev server at localhost:4321/PocketLedger
 
 **Stock is keyed by `(product, location)`** — there is no DB-level unique constraint; uniqueness is enforced in handler logic. `CompleteTransfer` does a find-then-update (not blind insert) for the destination stock record, and returns a 422 if the source has insufficient quantity.
 
-**Indexes:** `idx_stock_product_location` on `stock(product, location)`, `idx_bills_shop_created` on `bills(shop, created DESC)`, `idx_movements_product_location` on `stock_movements(product, location, created DESC)`, `idx_logs_created` on `system_logs(created DESC)`. All applied idempotently via the schema upgrade path.
+**Indexes:** `idx_stock_product_location` on `stock(product, location)`, `idx_bills_shop_created` on `bills(shop, created DESC)`, `idx_movements_product_location` on `stock_movements(product, location DESC)`, `idx_logs_created` on `system_logs(created DESC)`. All applied idempotently via the schema upgrade path.

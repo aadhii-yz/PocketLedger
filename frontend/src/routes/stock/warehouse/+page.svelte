@@ -397,7 +397,6 @@
                   required
                 >
                   <option value="purchase">Purchase</option>
-                  <option value="return">Return</option>
                   <option value="adjustment">Adjustment</option>
                 </select>
               </div>

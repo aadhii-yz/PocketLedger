@@ -88,6 +88,7 @@
   let selectedMovProduct = $state<{ id: string; name: string; locationName: string } | null>(null);
   let movements = $state<MovementRow[]>([]);
   let movementsLoading = $state(false);
+  let movementsError = $state("");
 
   let formData = $state({
     productId: "",
@@ -172,6 +173,7 @@
     if (!product.id) return;
     selectedMovProduct = { id: product.id, name: product.name, locationName: product.locationName };
     movements = [];
+    movementsError = "";
     movementsLoading = true;
     try {
       const records = await customFetch(`/stock/movements?product_id=${product.id}`);
@@ -184,8 +186,9 @@
         note: m.note || "",
         created: m.created || "",
       }));
-    } catch {
+    } catch (e: any) {
       movements = [];
+      movementsError = e?.message || "Failed to load movement history";
     } finally {
       movementsLoading = false;
     }
@@ -379,7 +382,6 @@
     purchase: "text-green-600 bg-green-50",
     sale: "text-red-600 bg-red-50",
     adjustment: "text-blue-600 bg-blue-50",
-    return: "text-purple-600 bg-purple-50",
     transfer_in: "text-cyan-600 bg-cyan-50",
     transfer_out: "text-orange-600 bg-orange-50",
   };
@@ -585,7 +587,6 @@
                   required
                 >
                   <option value="purchase">Purchase</option>
-                  <option value="return">Return</option>
                   <option value="adjustment">Adjustment</option>
                 </select>
               </div>
@@ -784,6 +785,11 @@
 
           {#if movementsLoading}
             <LoadingSpinner />
+          {:else if movementsError}
+            <div class="text-center py-8 text-destructive">
+              <History class="w-8 h-8 mx-auto mb-2 opacity-50" />
+              <p class="text-sm">{movementsError}</p>
+            </div>
           {:else if movements.length === 0}
             <div class="text-center py-8 text-muted-foreground">
               <History class="w-8 h-8 mx-auto mb-2 opacity-30" />

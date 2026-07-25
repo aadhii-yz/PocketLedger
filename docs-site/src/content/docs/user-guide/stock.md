@@ -30,7 +30,7 @@ Click **Adjust** on any stock row or use **Stock → Adjust** in the sidebar.
 |---|---|
 | Product | Pre-filled if coming from a row action |
 | Location | Which warehouse or shop |
-| Type | `purchase` · `adjustment` · `return` |
+| Type | `purchase` · `adjustment` |
 | Quantity | Positive number; direction determined by type |
 | Notes | Optional reason (visible in stock movements log) |
 
@@ -39,7 +39,6 @@ Every adjustment writes a `stock_movements` record atomically. The adjust endpoi
 **Movement types:**
 - `purchase` — stock received from a supplier
 - `adjustment` — manual correction (shrinkage, damage, count discrepancy)
-- `return` — customer returns stock to the shop
 
 `sale` and `transfer_in/out` movements are written automatically by the billing and transfer handlers.
 

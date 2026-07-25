@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 
 	"github.com/aadhii-yz/PocketLedger/backend/services"
 	"github.com/pocketbase/dbx"
@@ -31,15 +32,15 @@ func AdjustStock(app core.App) func(*core.RequestEvent) error {
 		if req.LocationID == "" {
 			return e.JSON(http.StatusBadRequest, map[string]string{"message": "location_id is required"})
 		}
-		validTypes := map[string]bool{"purchase": true, "adjustment": true, "return": true}
+		validTypes := map[string]bool{"purchase": true, "adjustment": true}
 		if !validTypes[req.Type] {
-			return e.JSON(http.StatusBadRequest, map[string]string{"message": "type must be one of: purchase, adjustment, return"})
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "type must be one of: purchase, adjustment"})
 		}
 		if math.IsNaN(req.Quantity) || math.IsInf(req.Quantity, 0) || req.Quantity == 0 {
 			return e.JSON(http.StatusBadRequest, map[string]string{"message": "quantity must be a non-zero number"})
 		}
-		if (req.Type == "purchase" || req.Type == "return") && req.Quantity < 0 {
-			return e.JSON(http.StatusBadRequest, map[string]string{"message": req.Type + " quantity must be positive"})
+		if req.Type == "purchase" && req.Quantity < 0 {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "purchase quantity must be positive"})
 		}
 
 		err := app.RunInTransaction(func(txApp core.App) error {
@@ -122,7 +123,6 @@ func AdjustStock(app core.App) func(*core.RequestEvent) error {
 }
 
 // StockAlerts returns products at or below their low_stock_threshold.
-// Optional ?location_id= query param scopes results to a single location.
 func StockAlerts(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
 		locationId := e.Request.URL.Query().Get("location_id")
@@ -131,5 +131,57 @@ func StockAlerts(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 		return e.JSON(http.StatusOK, items)
+	}
+}
+
+// StockMovements returns stock movement history for a product, sorted newest-first.
+// Query param: product_id (required)
+func StockMovements(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		productId := e.Request.URL.Query().Get("product_id")
+		if productId == "" {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "product_id is required"})
+		}
+
+		records, err := app.FindRecordsByFilter(
+			"stock_movements",
+			"product = {:product}",
+			"", 0, 0,
+			dbx.Params{"product": productId},
+		)
+		if err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		}
+
+		// Sort newest-first in Go code (the "created" field is stored internally
+		// by PocketBase but isn't registered in the collection's Fields list, so
+		// FindRecordsByFilter cannot sort by it).
+		sort.Slice(records, func(i, j int) bool {
+			return records[i].GetDateTime("created").After(records[j].GetDateTime("created"))
+		})
+
+		// Fetch location names for any referenced locations.
+		allLocations, _ := app.FindRecordsByFilter("locations", "id != ''", "name", 0, 0)
+		locMap := make(map[string]string, len(allLocations))
+		for _, loc := range allLocations {
+			locMap[loc.Id] = loc.GetString("name")
+		}
+
+		result := make([]map[string]any, 0, len(records))
+		for _, r := range records {
+			locId := r.GetString("location")
+			result = append(result, map[string]any{
+				"id":             r.Id,
+				"type":           r.GetString("type"),
+				"quantity":       r.GetFloat("quantity"),
+				"location":       locId,
+				"location_name":  locMap[locId],
+				"reference":      r.GetString("reference"),
+				"note":           r.GetString("note"),
+				"created":        r.GetString("created"),
+			})
+		}
+
+		return e.JSON(http.StatusOK, result)
 	}
 }

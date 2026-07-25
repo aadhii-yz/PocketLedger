@@ -274,11 +274,12 @@ func ensureStockMovements(app core.App) error {
 			Name:      "type",
 			Required:  true,
 			MaxSelect: 1,
-			Values:    []string{"purchase", "sale", "adjustment", "return", "transfer_in", "transfer_out"},
+			Values:    []string{"purchase", "sale", "adjustment", "transfer_in", "transfer_out"},
 		})
 		col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
 		col.Fields.Add(&core.TextField{Name: "reference"})
 		col.Fields.Add(&core.TextField{Name: "note"})
+		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Indexes = append(col.Indexes,
 			"CREATE INDEX IF NOT EXISTS idx_movements_product_location ON {{stock_movements}} (product, location DESC)",
 		)
@@ -287,6 +288,11 @@ func ensureStockMovements(app core.App) error {
 
 	// Upgrade path.
 	changed := false
+
+	if movCol.Fields.GetByName("created") == nil {
+		movCol.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+		changed = true
+	}
 
 	if movCol.Fields.GetByName("location") == nil {
 		movCol.Fields.Add(&core.RelationField{
@@ -718,6 +724,13 @@ func EnsureDefaultLocations(app core.App) error {
 	if _, err := db.NewQuery(
 		"UPDATE stock_movements SET location = {:loc} WHERE location = '' OR location IS NULL",
 	).Bind(dbx.Params{"loc": warehouseId}).Execute(); err != nil {
+		return err
+	}
+
+	// Step 5b: back-fill stock_movements.created for rows that have no timestamp.
+	if _, err := db.NewQuery(
+		"UPDATE stock_movements SET created = datetime('now') WHERE created IS NULL OR created = ''",
+	).Execute(); err != nil {
 		return err
 	}
 
