@@ -355,7 +355,7 @@ func ensureBills(app core.App) error {
 		col.ViewRule = new(viewRule)
 		col.CreateRule = new("@request.auth.id != '' && (@request.auth.role != 'pos' || shop = @request.auth.assigned_shop)")
 		col.UpdateRule = new("@request.auth.role = 'admin' || @request.auth.role = 'manager'")
-		col.DeleteRule = new("@request.auth.role = 'admin'")
+		col.DeleteRule = new("@request.auth.role = 'admin' || @request.auth.role = 'manager'")
 		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Fields.Add(&core.TextField{Name: "bill_number", Required: true})
 		col.Fields.Add(&core.RelationField{

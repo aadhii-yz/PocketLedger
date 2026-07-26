@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/pocketbase/dbx"
@@ -30,11 +32,11 @@ func ListLocations(app core.App) func(*core.RequestEvent) error {
 		result := make([]map[string]any, 0, len(records))
 		for _, r := range records {
 			result = append(result, map[string]any{
-				"id":       r.Id,
-				"name":     r.GetString("name"),
-				"type":     r.GetString("type"),
-				"address":  r.GetString("address"),
-				"phone":    r.GetString("phone"),
+				"id":        r.Id,
+				"name":      r.GetString("name"),
+				"type":      r.GetString("type"),
+				"address":   r.GetString("address"),
+				"phone":     r.GetString("phone"),
 				"is_active": r.GetBool("is_active"),
 			})
 		}
@@ -102,9 +104,9 @@ func CreateLocation(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 		return e.JSON(http.StatusCreated, map[string]any{
-			"id":       rec.Id,
-			"name":     rec.GetString("name"),
-			"type":     rec.GetString("type"),
+			"id":        rec.Id,
+			"name":      rec.GetString("name"),
+			"type":      rec.GetString("type"),
 			"is_active": rec.GetBool("is_active"),
 		})
 	}
@@ -128,17 +130,23 @@ func UpdateLocation(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusNotFound, map[string]string{"message": "location not found"})
 		}
 
-		// Reject type changes.
-		var body map[string]any
-		if err := e.BindBody(&body); err != nil {
+		// Read body once, reuse for both validation and unmarshal.
+		bodyBytes, err := io.ReadAll(e.Request.Body)
+		if err != nil {
 			return e.JSON(http.StatusBadRequest, map[string]string{"message": "invalid request body"})
 		}
-		if _, hasType := body["type"]; hasType {
+
+		// Reject type changes.
+		var bodyMap map[string]any
+		if err := json.Unmarshal(bodyBytes, &bodyMap); err != nil {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "invalid request body"})
+		}
+		if _, hasType := bodyMap["type"]; hasType {
 			return e.JSON(http.StatusBadRequest, map[string]string{"message": "changing location type is not allowed"})
 		}
 
 		var req updateLocationRequest
-		if err := e.BindBody(&req); err != nil {
+		if err := json.Unmarshal(bodyBytes, &req); err != nil {
 			return e.JSON(http.StatusBadRequest, map[string]string{"message": "invalid request body"})
 		}
 
@@ -159,11 +167,11 @@ func UpdateLocation(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 		return e.JSON(http.StatusOK, map[string]any{
-			"id":       rec.Id,
-			"name":     rec.GetString("name"),
-			"type":     rec.GetString("type"),
-			"address":  rec.GetString("address"),
-			"phone":    rec.GetString("phone"),
+			"id":        rec.Id,
+			"name":      rec.GetString("name"),
+			"type":      rec.GetString("type"),
+			"address":   rec.GetString("address"),
+			"phone":     rec.GetString("phone"),
 			"is_active": rec.GetBool("is_active"),
 		})
 	}

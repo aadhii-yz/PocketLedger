@@ -152,9 +152,10 @@
     }
     // financial
     const bills = await fetchBills(subDays(new Date(), 30));
+    const summary = financialSummary(bills);
     return {
       name: `financial-report-last-30-days-${format(new Date(), "yyyy-MM-dd")}.csv`,
-      csv: toCSV(financialSummary(bills)[0] as string[], financialSummary(bills).slice(1)),
+      csv: toCSV(summary[0] as string[], summary.slice(1)),
     };
   }
 
@@ -190,12 +191,13 @@
       const from = startOfMonth(new Date(selectedYear, monthIdx, 1));
       const to = endOfMonth(from);
       const bills = await fetchBills(from, to);
+      const summary = financialSummary(bills);
       const csv = [
         `${selectedMonth} ${selectedYear} — Sales`,
         toCSV(BILL_HEADERS, billRows(bills)),
         "",
         `${selectedMonth} ${selectedYear} — Financial Summary`,
-        toCSV(financialSummary(bills)[0] as string[], financialSummary(bills).slice(1)),
+        toCSV(summary[0] as string[], summary.slice(1)),
       ].join("\r\n");
       downloadCSV(
         `report-${selectedYear}-${String(monthIdx + 1).padStart(2, "0")}-${selectedMonth}.csv`,

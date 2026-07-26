@@ -21,16 +21,18 @@
     X,
     Receipt,
     Printer,
+    Trash2,
   } from "lucide-svelte";
   import DataTable from "$lib/components/DataTable.svelte";
   import RowsPerPageSelector from "$lib/components/RowsPerPageSelector.svelte";
   import { customFetch, pb } from "$lib/pb";
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
-  import { slide } from "svelte/transition";
+  import { slide, fade } from "svelte/transition";
 
   const role = (pb.authStore.record as any)?.role ?? "";
   const canManageShops = role === "admin" || role === "manager";
+  const isManager = role === "manager" || role === "admin";
 
   interface ShopStats {
     id: string;
@@ -71,6 +73,26 @@
   let saving = $state(false);
   let formError = $state("");
   let formData = $state({ name: "", address: "", phone: "" });
+
+  // ── Bill Detail Modal ──
+  interface BillDetail extends Bill {
+    items: Array<{
+      product_name: string;
+      quantity: number;
+      unit_price: number;
+      tax_rate: number;
+      line_total: number;
+    }>;
+    subtotal: number;
+    tax_total: number;
+    discount: number;
+    customer_phone: string;
+    notes: string;
+  }
+  let selectedBill = $state<BillDetail | null>(null);
+  let showBillModal = $state(false);
+  let billItemsLoading = $state(false);
+  let deletingBill = $state(false);
 
   async function loadBills(pageNum = 1) {
     billsLoading = true;
@@ -183,6 +205,57 @@
       errorMsg = e.message || "Failed to load stats";
     } finally {
       loading = false;
+    }
+  }
+
+  async function openBillDetail(bill: Bill) {
+    billItemsLoading = true;
+    try {
+      const [billRecord, items] = await Promise.all([
+        pb.collection("bills").getOne(bill.id),
+        pb.collection("bill_items").getFullList({
+          filter: `bill = "${bill.id}"`,
+        }),
+      ]);
+      selectedBill = {
+        ...bill,
+        items: (items as any[]).map((i) => ({
+          product_name: i.product_name,
+          quantity: i.quantity,
+          unit_price: i.unit_price,
+          tax_rate: i.tax_rate || 0,
+          line_total: i.line_total,
+        })),
+        subtotal: (billRecord as any).subtotal || 0,
+        tax_total: (billRecord as any).tax_total || 0,
+        discount: (billRecord as any).discount || 0,
+        customer_phone: (billRecord as any).customer_phone || "",
+        notes: (billRecord as any).notes || "",
+      };
+      showBillModal = true;
+    } catch (e: any) {
+      errorMsg = "Failed to load bill details: " + e.message;
+    } finally {
+      billItemsLoading = false;
+    }
+  }
+
+  function closeBillModal() {
+    showBillModal = false;
+    selectedBill = null;
+  }
+
+  async function handleDeleteBill(id: string) {
+    if (!confirm("Are you sure you want to delete this bill? This action cannot be undone. Stock will be restored.")) return;
+    deletingBill = true;
+    try {
+      await customFetch(`/bills/delete/${id}`, { method: "POST" });
+      closeBillModal();
+      await loadBills(billsPage);
+    } catch (e: any) {
+      errorMsg = "Failed to delete bill: " + e.message;
+    } finally {
+      deletingBill = false;
     }
   }
 
@@ -420,7 +493,141 @@
           externalPage={billsPage}
           externalTotalPages={billsTotalPages}
           onpagechange={(p) => loadBills(p)}
+          onrowclick={openBillDetail}
         />
       {/if}
     </Card>
 
+    <!-- Bill Detail Modal -->
+    {#if showBillModal && selectedBill}
+      <div
+        class="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+        onclick={closeBillModal}
+        transition:fade={{ duration: 150 }}
+      >
+        <div
+          class="bg-background rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+          onclick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+        >
+          <!-- Header -->
+          <div class="sticky top-0 bg-background border-b border-border px-4 py-3 flex items-center justify-between z-10">
+            <div class="flex items-center gap-2">
+              <Receipt class="w-5 h-5 text-primary" />
+              <div>
+                <h2 class="text-lg font-semibold">{selectedBill.bill_number}</h2>
+                <p class="text-sm text-muted-foreground">{selectedBill.shop_name}</p>
+              </div>
+            </div>
+            <button
+              onclick={closeBillModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-5 h-5" />
+            </button>
+          </div>
+
+          <div class="p-4 space-y-4">
+            <!-- Customer Info -->
+            <div class="grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <p class="text-muted-foreground text-xs uppercase tracking-wide">Customer</p>
+                <p class="font-medium">{selectedBill.customer_name || "—"}</p>
+              </div>
+              <div>
+                <p class="text-muted-foreground text-xs uppercase tracking-wide">Phone</p>
+                <p class="font-medium">{selectedBill.customer_phone || "—"}</p>
+              </div>
+              <div>
+                <p class="text-muted-foreground text-xs uppercase tracking-wide">Date</p>
+                <p class="font-medium">{formatDate(selectedBill.created)}</p>
+              </div>
+              <div>
+                <p class="text-muted-foreground text-xs uppercase tracking-wide">Payment</p>
+                <p class="font-medium capitalize">{selectedBill.payment_method}</p>
+              </div>
+            </div>
+
+            <!-- Items Table -->
+            <div>
+              <p class="text-muted-foreground text-xs uppercase tracking-wide mb-2">Items</p>
+              {#if billItemsLoading}
+                <p class="text-center py-6 text-sm text-muted-foreground">Loading items…</p>
+              {:else}
+                <div class="overflow-x-auto border border-border rounded-lg">
+                  <table class="w-full text-sm">
+                    <thead class="bg-muted">
+                      <tr>
+                        <th class="text-left px-4 py-2">Product</th>
+                        <th class="text-right px-4 py-2">Qty</th>
+                        <th class="text-right px-4 py-2">Rate</th>
+                        <th class="text-right px-4 py-2">GST</th>
+                        <th class="text-right px-4 py-2">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {#each selectedBill.items as item}
+                        <tr class="border-t border-border">
+                          <td class="px-4 py-2">{item.product_name}</td>
+                          <td class="text-right px-4 py-2">{item.quantity}</td>
+                          <td class="text-right px-4 py-2">₹{item.unit_price.toLocaleString()}</td>
+                          <td class="text-right px-4 py-2">{item.tax_rate}%</td>
+                          <td class="text-right px-4 py-2 font-medium">₹{item.line_total.toLocaleString()}</td>
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+
+                <!-- Totals -->
+                <div class="ml-auto w-full sm:w-64 mt-2 space-y-1 text-sm">
+                  <div class="flex justify-between">
+                    <span class="text-muted-foreground">Subtotal</span>
+                    <span>₹{(selectedBill.subtotal || 0).toLocaleString()}</span>
+                  </div>
+                  <div class="flex justify-between">
+                    <span class="text-muted-foreground">GST</span>
+                    <span>₹{(selectedBill.tax_total || 0).toLocaleString()}</span>
+                  </div>
+                  {#if selectedBill.discount > 0}
+                    <div class="flex justify-between">
+                      <span class="text-muted-foreground">Discount</span>
+                      <span class="text-destructive">-₹{selectedBill.discount.toLocaleString()}</span>
+                    </div>
+                  {/if}
+                  <div class="flex justify-between font-bold text-sm border-t border-border pt-1">
+                    <span>Grand Total</span>
+                    <span class="text-primary">₹{selectedBill.grand_total.toLocaleString()}</span>
+                  </div>
+                </div>
+              {/if}
+            </div>
+
+            <!-- Notes -->
+            {#if selectedBill.notes}
+              <div>
+                <p class="text-muted-foreground text-xs uppercase tracking-wide mb-1">Notes</p>
+                <p class="text-sm bg-muted rounded-lg px-4 py-2">{selectedBill.notes}</p>
+              </div>
+            {/if}
+
+            <!-- Actions -->
+            {#if isManager}
+              {@const billId = selectedBill!.id}
+              <div class="flex justify-end gap-2 pt-3 border-t border-border">
+                <button
+                  onclick={() => handleDeleteBill(billId)}
+                  disabled={deletingBill}
+                  class="flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-destructive text-destructive-foreground rounded-lg hover:opacity-90 disabled:opacity-50 transition-all"
+                >
+                  <Trash2 class="w-4 h-4" />
+                  {deletingBill ? "Deleting…" : "Delete Bill"}
+                </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      </div>
+    {/if}

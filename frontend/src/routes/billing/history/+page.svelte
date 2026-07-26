@@ -8,7 +8,6 @@
     ChevronUp,
     Banknote,
     Smartphone,
-    CreditCard,
     AlertCircle,
     RefreshCw,
     Printer,
@@ -65,15 +64,11 @@
   const paymentIcons: Record<string, typeof Receipt> = {
     cash: Banknote,
     upi: Smartphone,
-    card: CreditCard,
-    credit: Receipt,
   };
 
   const paymentLabels: Record<string, string> = {
     cash: "Cash",
     upi: "UPI",
-    card: "Card",
-    credit: "Credit",
   };
 
   const statusColors: Record<string, string> = {

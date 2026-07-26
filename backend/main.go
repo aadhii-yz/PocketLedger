@@ -65,6 +65,8 @@ func main() {
 		// Billing — atomic: bill + bill_items + stock deduction in one tx
 		g.POST("/bills/create", handlers.CreateBill(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "pos"))
+		g.POST("/bills/delete/{id}", handlers.DeleteBill(app)).
+			BindFunc(middleware.RequireRole("admin", "manager"))
 
 		// Locations
 		g.GET("/locations", handlers.ListLocations(app)).

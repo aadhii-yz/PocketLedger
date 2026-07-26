@@ -10,6 +10,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
+const errUnique = "UNIQUE constraint"
+
 type transferItemInput struct {
 	ProductID string  `json:"product_id"`
 	Quantity  float64 `json:"quantity"`
@@ -149,7 +151,7 @@ func CreateTransfer(app core.App) func(*core.RequestEvent) error {
 				if err := txApp.Save(tr); err != nil {
 					return err
 				}
-			transferId = tr.Id
+				transferId = tr.Id
 
 				tiCol, err := txApp.FindCollectionByNameOrId("stock_transfer_items")
 				if err != nil {
@@ -297,16 +299,20 @@ func CompleteTransfer(app core.App) func(*core.RequestEvent) error {
 					toSR.Set("quantity", qty)
 					if err := txApp.Save(toSR); err != nil {
 						// Unique constraint: another txn created a row for this (product,location).
-						// Update with delta instead.
-						txApp.DB().NewQuery(`
-							UPDATE stock
-							SET quantity = quantity + {:qty}
-							WHERE product = {:product} AND location = {:location}
-						`).Bind(dbx.Params{
-							"qty":      qty,
-							"product":  productId,
-							"location": toLoc,
-						}).Execute()
+						// Update with delta instead. Only mask unique-constraint errors.
+						if strings.Contains(err.Error(), errUnique) {
+							txApp.DB().NewQuery(`
+								UPDATE stock
+								SET quantity = quantity + {:qty}
+								WHERE product = {:product} AND location = {:location}
+							`).Bind(dbx.Params{
+								"qty":      qty,
+								"product":  productId,
+								"location": toLoc,
+							}).Execute()
+						} else {
+							return err
+						}
 					}
 				}
 

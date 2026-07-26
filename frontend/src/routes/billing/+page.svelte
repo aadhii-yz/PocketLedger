@@ -7,7 +7,6 @@
     Plus,
     Minus,
     Trash2,
-    CreditCard,
     Smartphone,
     Banknote,
     Printer,
@@ -44,7 +43,7 @@
   let loadingProducts = $state(true);
   let searchTerm = $state("");
   let cart = $state<CartItem[]>([]);
-  let paymentMethod = $state<"cash" | "upi" | "card" | "credit">("cash");
+  let paymentMethod = $state<"cash" | "upi">("cash");
   let showReceipt = $state(false);
   let billNumber = $state("");
   let submitting = $state(false);
@@ -342,7 +341,7 @@
     }
   }
 
-  function setPaymentMethodMode(method: "cash" | "upi" | "card" | "credit") {
+  function setPaymentMethodMode(method: "cash" | "upi") {
     paymentMethod = method;
   }
 
@@ -680,7 +679,7 @@
           <p class="text-sm font-medium mb-3 text-muted-foreground">
             Payment Method
           </p>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-2 gap-3">
             <button
               onclick={() => setPaymentMethodMode("cash")}
               class="p-4 rounded-xl border-2 transition-all {paymentMethod ===
@@ -700,26 +699,6 @@
             >
               <Smartphone class="w-8 h-8 mx-auto mb-2" />
               <p class="font-medium">UPI</p>
-            </button>
-            <button
-              onclick={() => setPaymentMethodMode("card")}
-              class="p-4 rounded-xl border-2 transition-all {paymentMethod ===
-              'card'
-                ? 'border-primary bg-primary text-primary-foreground shadow-lg'
-                : 'border-border hover:border-primary/50 hover:shadow-md'}"
-            >
-              <CreditCard class="w-8 h-8 mx-auto mb-2" />
-              <p class="font-medium">Card</p>
-            </button>
-            <button
-              onclick={() => setPaymentMethodMode("credit")}
-              class="p-4 rounded-xl border-2 transition-all {paymentMethod ===
-              'credit'
-                ? 'border-primary bg-primary text-primary-foreground shadow-lg'
-                : 'border-border hover:border-primary/50 hover:shadow-md'}"
-            >
-              <Receipt class="w-8 h-8 mx-auto mb-2" />
-              <p class="font-medium">Credit</p>
             </button>
           </div>
         </div>

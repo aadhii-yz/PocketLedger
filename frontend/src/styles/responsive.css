@@ -7,9 +7,13 @@ html, body {
 }
 
 /* Ensure all containers respect viewport width */
-* {
-  max-width: 100%;
+*, *::before, *::after {
   box-sizing: border-box;
+}
+
+/* Only constrain auto-width elements, not explicitly sized ones */
+img, video, canvas, svg, .table-responsive, .responsive-container {
+  max-width: 100%;
 }
 
 /* Responsive tables */

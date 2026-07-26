@@ -9,7 +9,7 @@ export const StockMovementTypeSchema = z.enum([
   'purchase', 'sale', 'adjustment', 'transfer_in', 'transfer_out',
 ]);
 export const TransferStatusSchema = z.enum(['pending', 'completed', 'cancelled']);
-export const PaymentMethodSchema = z.enum(['cash', 'card', 'upi', 'credit']);
+export const PaymentMethodSchema = z.enum(['cash', 'upi']);
 export const PaymentStatusSchema = z.enum(['paid', 'pending', 'partial']);
 export const LogLevelSchema = z.enum(['INFO', 'WARNING', 'ERROR']);
 export const LogSourceSchema = z.enum(['billing', 'stock', 'auth', 'system']);

@@ -116,86 +116,86 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 				}
 				billId = bill.Id
 
-			billItemsCol, err := txApp.FindCollectionByNameOrId("bill_items")
-			if err != nil {
-				return err
-			}
-			movementsCol, err := txApp.FindCollectionByNameOrId("stock_movements")
-			if err != nil {
-				return err
-			}
-
-			for _, item := range req.Items {
-				product, err := txApp.FindRecordById("products", item.ProductID)
+				billItemsCol, err := txApp.FindCollectionByNameOrId("bill_items")
 				if err != nil {
-					return fmt.Errorf("product %s not found: %w", item.ProductID, err)
+					return err
 				}
-
-				// Bill item (price snapshot).
-				bi := core.NewRecord(billItemsCol)
-				bi.Set("bill", billId)
-				bi.Set("product", product.Id)
-				bi.Set("product_name", product.GetString("name"))
-				bi.Set("quantity", item.Quantity)
-				bi.Set("unit_price", item.UnitPrice)
-				bi.Set("tax_rate", item.TaxRate)
-				bi.Set("line_total", item.Quantity*item.UnitPrice)
-				if err := txApp.Save(bi); err != nil {
+				movementsCol, err := txApp.FindCollectionByNameOrId("stock_movements")
+				if err != nil {
 					return err
 				}
 
-				// Atomic stock deduction — scoped to this shop only.
-				result, err := txApp.DB().NewQuery(`
+				for _, item := range req.Items {
+					product, err := txApp.FindRecordById("products", item.ProductID)
+					if err != nil {
+						return fmt.Errorf("product %s not found: %w", item.ProductID, err)
+					}
+
+					// Bill item (price snapshot).
+					bi := core.NewRecord(billItemsCol)
+					bi.Set("bill", billId)
+					bi.Set("product", product.Id)
+					bi.Set("product_name", product.GetString("name"))
+					bi.Set("quantity", item.Quantity)
+					bi.Set("unit_price", item.UnitPrice)
+					bi.Set("tax_rate", item.TaxRate)
+					bi.Set("line_total", item.Quantity*item.UnitPrice)
+					if err := txApp.Save(bi); err != nil {
+						return err
+					}
+
+					// Atomic stock deduction — scoped to this shop only.
+					result, err := txApp.DB().NewQuery(`
 					UPDATE stock
 					SET quantity = quantity - {:delta}
 					WHERE product = {:product} AND location = {:location}
 					  AND quantity - {:delta} >= 0
 				`).Bind(dbx.Params{
-					"delta":    item.Quantity,
-					"product":  product.Id,
-					"location": shopId,
-				}).Execute()
-				if err != nil {
-					return err
-				}
-				rowsAffected, _ := result.RowsAffected()
-				if rowsAffected == 0 {
-					// Check if row exists at all.
-					var count int
-					txApp.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:p} AND location = {:l}").
-						Bind(dbx.Params{"p": product.Id, "l": shopId}).Row(&count)
-					if count == 0 {
-						return fmt.Errorf("no stock record for %q at this shop — add stock first", product.GetString("name"))
+						"delta":    item.Quantity,
+						"product":  product.Id,
+						"location": shopId,
+					}).Execute()
+					if err != nil {
+						return err
 					}
-					return fmt.Errorf("insufficient stock for %q at this shop", product.GetString("name"))
+					rowsAffected, _ := result.RowsAffected()
+					if rowsAffected == 0 {
+						// Check if row exists at all.
+						var count int
+						txApp.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:p} AND location = {:l}").
+							Bind(dbx.Params{"p": product.Id, "l": shopId}).Row(&count)
+						if count == 0 {
+							return fmt.Errorf("no stock record for %q at this shop — add stock first", product.GetString("name"))
+						}
+						return fmt.Errorf("insufficient stock for %q at this shop", product.GetString("name"))
+					}
+
+					// Stock movement log.
+					mv := core.NewRecord(movementsCol)
+					mv.Set("product", product.Id)
+					mv.Set("location", shopId)
+					mv.Set("type", "sale")
+					mv.Set("quantity", -item.Quantity)
+					mv.Set("reference", billNumber)
+					mv.Set("note", fmt.Sprintf("Sale — %s @ %s", billNumber, time.Now().Format("2006-01-02 15:04")))
+					if err := txApp.Save(mv); err != nil {
+						return err
+					}
 				}
 
-				// Stock movement log.
-				mv := core.NewRecord(movementsCol)
-				mv.Set("product", product.Id)
-				mv.Set("location", shopId)
-				mv.Set("type", "sale")
-				mv.Set("quantity", -item.Quantity)
-				mv.Set("reference", billNumber)
-				mv.Set("note", fmt.Sprintf("Sale — %s @ %s", billNumber, time.Now().Format("2006-01-02 15:04")))
-				if err := txApp.Save(mv); err != nil {
-					return err
+				if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
+					logRec := core.NewRecord(logsCol)
+					logRec.Set("level", "INFO")
+					logRec.Set("message", fmt.Sprintf("POST /api/custom/bills/create — %s via %s", billNumber, req.PaymentMethod))
+					logRec.Set("status_code", 201)
+					logRec.Set("details", fmt.Sprintf("Shop: %s | Grand Total: %.2f | Customer: %s | Status: %s",
+						shopId, grandTotal, req.CustomerName, req.PaymentStatus))
+					logRec.Set("source", "billing")
+					logRec.Set("user_id", e.Auth.Id)
+					_ = txApp.Save(logRec)
 				}
-			}
 
-			if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
-				logRec := core.NewRecord(logsCol)
-				logRec.Set("level", "INFO")
-				logRec.Set("message", fmt.Sprintf("POST /api/custom/bills/create — %s via %s", billNumber, req.PaymentMethod))
-				logRec.Set("status_code", 201)
-				logRec.Set("details", fmt.Sprintf("Shop: %s | Grand Total: %.2f | Customer: %s | Status: %s",
-					shopId, grandTotal, req.CustomerName, req.PaymentStatus))
-				logRec.Set("source", "billing")
-				logRec.Set("user_id", e.Auth.Id)
-				_ = txApp.Save(logRec)
-			}
-
-			return nil
+				return nil
 			})
 
 			if err == nil {
@@ -216,5 +216,121 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 			"bill_number": billNumber,
 			"grand_total": grandTotal,
 		})
+	}
+}
+
+// DeleteBill atomically reverses a bill: restores stock, removes bill_items,
+// logs a reversal movement, then deletes the bill.
+func DeleteBill(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		id := e.Request.PathValue("id")
+
+		bill, err := app.FindRecordById("bills", id)
+		if err != nil {
+			return e.JSON(http.StatusNotFound, map[string]string{"message": "bill not found"})
+		}
+
+		shopId := bill.GetString("shop")
+		billNumber := bill.GetString("bill_number")
+
+		err = app.RunInTransaction(func(txApp core.App) error {
+			// Load bill_items.
+			items, err := txApp.FindRecordsByFilter(
+				"bill_items",
+				"bill = {:bill}",
+				"", 0, 0,
+				dbx.Params{"bill": id},
+			)
+			if err != nil {
+				return fmt.Errorf("failed to load bill items: %w", err)
+			}
+
+			// Restore stock for each item.
+			for _, item := range items {
+				productId := item.GetString("product")
+				productName := item.GetString("product_name")
+				qty := item.GetFloat("quantity")
+
+				result, err := txApp.DB().NewQuery(`
+					UPDATE stock
+					SET quantity = quantity + {:qty}
+					WHERE product = {:product} AND location = {:location}
+				`).Bind(dbx.Params{
+					"qty":      qty,
+					"product":  productId,
+					"location": shopId,
+				}).Execute()
+				if err != nil {
+					return fmt.Errorf("failed to restore stock for %q: %w", productName, err)
+				}
+				rowsAffected, _ := result.RowsAffected()
+				if rowsAffected == 0 {
+					// Stock record may have been deleted — re-insert.
+					stockCol, cerr := txApp.FindCollectionByNameOrId("stock")
+					if cerr != nil {
+						return cerr
+					}
+					sr := core.NewRecord(stockCol)
+					sr.Set("product", productId)
+					sr.Set("location", shopId)
+					sr.Set("quantity", qty)
+					if err := txApp.Save(sr); err != nil {
+						return fmt.Errorf("failed to create stock record for %q: %w", productName, err)
+					}
+				}
+
+				// Log reversal movement.
+				movCol, merr := txApp.FindCollectionByNameOrId("stock_movements")
+				if merr != nil {
+					return merr
+				}
+				mv := core.NewRecord(movCol)
+				mv.Set("product", productId)
+				mv.Set("location", shopId)
+				mv.Set("type", "adjustment")
+				mv.Set("quantity", qty)
+				mv.Set("reference", billNumber)
+				mv.Set("note", fmt.Sprintf("Bill deleted — %s", billNumber))
+				if err := txApp.Save(mv); err != nil {
+					return fmt.Errorf("failed to log reversal movement for %q: %w", productName, err)
+				}
+
+				// Delete the bill_item.
+				if err := txApp.Delete(item); err != nil {
+					return fmt.Errorf("failed to delete bill item for %q: %w", productName, err)
+				}
+			}
+
+			// Delete the original sale stock_movements for this bill.
+			if _, err := txApp.DB().NewQuery(`
+				DELETE FROM stock_movements
+				WHERE reference = {:ref} AND type = 'sale'
+			`).Bind(dbx.Params{"ref": billNumber}).Execute(); err != nil {
+				return fmt.Errorf("failed to clean up stock movements: %w", err)
+			}
+
+			// Delete the bill.
+			if err := txApp.Delete(bill); err != nil {
+				return fmt.Errorf("failed to delete bill: %w", err)
+			}
+
+			// Log the operation.
+			if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
+				logRec := core.NewRecord(logsCol)
+				logRec.Set("level", "INFO")
+				logRec.Set("message", fmt.Sprintf("POST /api/custom/bills/delete — %s deleted by %s", billNumber, e.Auth.Id))
+				logRec.Set("status_code", 200)
+				logRec.Set("source", "billing")
+				logRec.Set("user_id", e.Auth.Id)
+				_ = txApp.Save(logRec)
+			}
+
+			return nil
+		})
+
+		if err != nil {
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+		}
+		return e.JSON(http.StatusOK, map[string]string{"status": "deleted"})
 	}
 }

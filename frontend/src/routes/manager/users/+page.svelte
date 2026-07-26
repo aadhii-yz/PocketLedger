@@ -425,7 +425,7 @@
     onclick={closePasswordChange}
   >
     <div
-      class="bg-background rounded-xl shadow-2xl p-5 w-full max-w-sm mx-4"
+      class="bg-background rounded-xl shadow-xl p-4 w-full max-w-[340px] mx-4"
       onclick={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
@@ -435,7 +435,7 @@
         {passwordChangeUser.fullName || passwordChangeUser.email}
       </p>
 
-      <div class="space-y-4">
+      <div class="space-y-3">
         <Input
           label="New Password"
           type="password"
@@ -451,7 +451,7 @@
           <p class="text-sm text-destructive">{passwordChange.error}</p>
         {/if}
 
-        <div class="flex gap-3 pt-2">
+        <div class="flex gap-2 pt-1">
           <Button
             type="button"
             onclick={doPasswordChange}

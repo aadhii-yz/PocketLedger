@@ -97,14 +97,16 @@
           month: "short",
         });
       } else if (timeframe === "weekly") {
-        const startOfYear = new Date(date.getFullYear(), 0, 1);
+        // ISO 8601 week number.
+        const d = new Date(date);
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
+        const jan4 = new Date(d.getFullYear(), 0, 4);
         const week = Math.ceil(
-          ((date.getTime() - startOfYear.getTime()) / 86400000 +
-            startOfYear.getDay() +
-            1) /
-            7,
+          ((d.getTime() - jan4.getTime()) / 86400000 + jan4.getDay() + 1) / 7,
         );
-        key = `Week ${week}`;
+        const year = d.getFullYear();
+        key = `${year} W${String(week).padStart(2, "0")}`;
       } else {
         key = date.toLocaleDateString("en-GB", {
           month: "short",

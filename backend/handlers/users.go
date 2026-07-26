@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
 )
 
@@ -9,7 +8,7 @@ import (
 // PocketBase's built-in users API hides the email field from non-superuser
 // requests for other users' records. This handler bypasses that by reading
 // directly from the database using the internal admin context.
-func ListUsers(app *pocketbase.PocketBase) func(e *core.RequestEvent) error {
+func ListUsers(app core.App) func(e *core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
 		records, err := app.FindRecordsByFilter(
 			"users",

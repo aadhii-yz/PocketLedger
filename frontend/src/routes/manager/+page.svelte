@@ -122,6 +122,8 @@
       }));
   }
 
+  let initialized = $state(false);
+
   onMount(async () => {
     try {
       const shopRecords = await pb.collection("locations").getFullList({
@@ -134,12 +136,13 @@
       console.error("Dashboard load failed", e);
     } finally {
       loading = false;
+      initialized = true;
     }
   });
 
   $effect(() => {
-    // Re-fetch whenever selected shop changes (after initial load).
-    if (!loading) {
+    // Re-fetch whenever selected shop changes (skip initial load).
+    if (initialized) {
       fetchDashboardData().catch(console.error);
     }
   });

@@ -13,6 +13,8 @@
     Archive,
     CheckCircle,
     Users,
+    ShoppingBag,
+    DollarSign,
   } from "lucide-svelte";
   import { pb } from "$lib/pb";
   import { onMount } from "svelte";
@@ -58,34 +60,120 @@
 
   let stockLevels = $state<StockLevel[]>([]);
   let lowStockItems = $state<LowStockItem[]>([]);
-  let totalStockValue = $state(0);
+  let totalStockValueAtCost = $state(0);
+  let totalStockValueAtSelling = $state(0);
   let loading = $state(true);
+
+  // ── Products table ──
+  interface ProductRow {
+    id: string;
+    name: string;
+    sku: string;
+    barcode: string;
+    category: string;
+    costPrice: number;
+    sellingPrice: number;
+  }
+  let productRows = $state<ProductRow[]>([]);
+
+  // ── Stock table with shop filter ──
+  interface StockRow {
+    id: string;
+    productName: string;
+    sku: string;
+    locationId: string;
+    locationName: string;
+    quantity: number;
+    threshold: number;
+    costPrice: number;
+    sellingPrice: number;
+    costValue: number;
+    sellingValue: number;
+  }
+  let stockRows = $state<StockRow[]>([]);
+  let locations = $state<{ id: string; name: string }[]>([]);
+  let selectedLocationId = $state("");
+
+  let filteredStockRows = $derived(
+    selectedLocationId
+      ? stockRows.filter((r) => r.locationId === selectedLocationId)
+      : stockRows,
+  );
 
   onMount(() => {
     async function loadData() {
       try {
-        const [stockRecords, productRecords] = await Promise.all([
+        const [stockRecords, productRecords, locationRecords] = await Promise.all([
           pb
             .collection("stock")
             .getFullList({ expand: "product,product.category" }),
           pb.collection("products").getFullList({ expand: "category" }),
+          pb.collection("locations").getFullList({ sort: "name" }),
         ]);
 
-        const priceMap = new Map(
+        const sellingPriceMap = new Map(
           (productRecords as any[]).map((p) => [p.id, p.selling_price || 0]),
         );
+        const costPriceMap = new Map(
+          (productRecords as any[]).map((p) => [p.id, p.cost_price || 0]),
+        );
+        const catNameMap = new Map(
+          (productRecords as any[]).map((p) => [
+            p.id,
+            p.expand?.category?.name || "Uncategorized",
+          ]),
+        );
+        const locationNameMap = new Map(
+          (locationRecords as any[]).map((l) => [l.id, l.name]),
+        );
 
+        // ── Products table ──
+        productRows = (productRecords as any[]).map((p) => ({
+          id: p.id,
+          name: p.name,
+          sku: p.sku,
+          barcode: p.barcode || "—",
+          category: p.expand?.category?.name || "Uncategorized",
+          costPrice: p.cost_price || 0,
+          sellingPrice: p.selling_price || 0,
+        }));
+
+        // ── Locations for shop filter ──
+        locations = (locationRecords as any[]).map((l) => ({
+          id: l.id,
+          name: l.name,
+        }));
+
+        // ── Stock rows ──
+        stockRows = (stockRecords as any[]).map((s) => ({
+          id: s.id,
+          productName: s.expand?.product?.name || "Unknown",
+          sku: s.expand?.product?.sku || "",
+          locationId: s.location || "",
+          locationName: locationNameMap.get(s.location) || "—",
+          quantity: s.quantity || 0,
+          threshold: s.low_stock_threshold || 0,
+          costPrice: costPriceMap.get(s.product) || 0,
+          sellingPrice: sellingPriceMap.get(s.product) || 0,
+          costValue: (s.quantity || 0) * (costPriceMap.get(s.product) || 0),
+          sellingValue: (s.quantity || 0) * (sellingPriceMap.get(s.product) || 0),
+        }));
+
+        // ── Category aggregation (existing logic) ──
         const catMap: Record<string, StockLevel> = {};
         const lowItems: LowStockItem[] = [];
-        let stockValue = 0;
+        let stockValueCost = 0;
+        let stockValueSelling = 0;
 
         for (const s of stockRecords as any[]) {
           const catName =
             s.expand?.product?.expand?.category?.name || "Uncategorized";
           const qty: number = s.quantity || 0;
           const threshold: number = s.low_stock_threshold || 0;
-          const price = priceMap.get(s.product) || 0;
-          stockValue += qty * price;
+          const costPrice = costPriceMap.get(s.product) || 0;
+          const sellPrice = sellingPriceMap.get(s.product) || 0;
+          stockValueCost += qty * costPrice;
+          stockValueSelling += qty * sellPrice;
 
           if (!catMap[catName])
             catMap[catName] = {
@@ -114,7 +202,8 @@
         lowStockItems = lowItems.sort(
           (a, b) => a.currentStock - b.currentStock,
         );
-        totalStockValue = stockValue;
+        totalStockValueAtCost = stockValueCost;
+        totalStockValueAtSelling = stockValueSelling;
       } catch (e) {
         console.error("Stock analysis load failed", e);
       } finally {
@@ -171,7 +260,7 @@
       />
 
       <div
-        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-6 md:mb-8"
+        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 md:gap-6 mb-6 md:mb-8"
       >
         <StatCard
           title="Total Items"
@@ -200,12 +289,20 @@
           delay={0.2}
         />
         <StatCard
-          title="Stock Value"
-          value={`₹${(totalStockValue / 1000).toFixed(0)}K`}
-          change="Total inventory value"
+          title="Value (Cost)"
+          value={`₹${(totalStockValueAtCost / 1000).toFixed(1)}K`}
+          change="At cost price"
           icon={Package}
           trend="neutral"
           delay={0.3}
+        />
+        <StatCard
+          title="Value (Selling)"
+          value={`₹${(totalStockValueAtSelling / 1000).toFixed(1)}K`}
+          change="At selling price"
+          icon={TrendingUp}
+          trend="neutral"
+          delay={0.35}
         />
       </div>
 
@@ -356,6 +453,103 @@
               sortable
             />
           </div>
+        {/if}
+      </Card>
+
+      <!-- Products Table -->
+      <Card class="mt-6 mb-6 md:mb-8">
+        <div class="flex items-center gap-2 mb-4">
+          <ShoppingBag class="w-5 h-5 text-primary" />
+          <h3 class="text-lg md:text-xl">All Products</h3>
+        </div>
+        {#if productRows.length === 0}
+          <p class="text-center py-8 text-muted-foreground">No products found</p>
+        {:else}
+          {#snippet prodCell(row: any, column: any)}
+            {#if column.header === "Cost Price"}
+              <span>₹{row.costPrice.toLocaleString()}</span>
+            {:else if column.header === "Selling Price"}
+              <span class="font-medium">₹{row.sellingPrice.toLocaleString()}</span>
+            {:else}
+              {row[column.accessor]}
+            {/if}
+          {/snippet}
+          <DataTable
+            data={productRows}
+            columns={[
+              { header: "Name", accessor: "name", sortable: true },
+              { header: "SKU", accessor: "sku", sortable: true },
+              { header: "Barcode", accessor: "barcode", sortable: true },
+              { header: "Category", accessor: "category", sortable: true },
+              { header: "Cost Price", accessor: "costPrice", sortable: true },
+              { header: "Selling Price", accessor: "sellingPrice", sortable: true },
+            ]}
+            cell={prodCell}
+            sortable
+            paginated
+            pageSize={15}
+          />
+        {/if}
+      </Card>
+
+      <!-- All Stock Table with Shop Filter -->
+      <Card class="mb-6 md:mb-8">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div class="flex items-center gap-2">
+            <Package class="w-5 h-5 text-primary" />
+            <h3 class="text-lg md:text-xl">All Stock by Location</h3>
+          </div>
+          {#if locations.length > 0}
+            <div class="flex items-center gap-2">
+              <label class="text-sm text-muted-foreground whitespace-nowrap" for="locFilter">Filter:</label>
+              <select
+                id="locFilter"
+                bind:value={selectedLocationId}
+                class="px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+              >
+                <option value="">All Locations</option>
+                {#each locations as loc}
+                  <option value={loc.id}>{loc.name}</option>
+                {/each}
+              </select>
+            </div>
+          {/if}
+        </div>
+
+        {#if stockRows.length === 0}
+          <p class="text-center py-8 text-muted-foreground">No stock records found</p>
+        {:else}
+          {#snippet stockCell(row: any, column: any)}
+            {#if column.header === "Quantity"}
+              <span class="font-medium {row.quantity <= row.threshold && row.threshold > 0 ? 'text-destructive' : ''}">
+                {row.quantity}
+              </span>
+            {:else if column.header === "Threshold"}
+              <span>{row.threshold}</span>
+            {:else if column.header === "Value (Cost)"}
+              <span>₹{row.costValue.toLocaleString()}</span>
+            {:else if column.header === "Value (Selling)"}
+              <span class="font-medium">₹{row.sellingValue.toLocaleString()}</span>
+            {:else}
+              {row[column.accessor]}
+            {/if}
+          {/snippet}
+          <DataTable
+            data={filteredStockRows}
+            columns={[
+              { header: "Product", accessor: "productName", sortable: true },
+              { header: "SKU", accessor: "sku", sortable: true },
+              { header: "Location", accessor: "locationName", sortable: true },
+              { header: "Quantity", accessor: "quantity", sortable: true },
+              { header: "Threshold", accessor: "threshold", sortable: true },
+              { header: "Value (Cost)", accessor: "costValue", sortable: true },
+              { header: "Value (Selling)", accessor: "sellingValue", sortable: true },
+            ]}
+            cell={stockCell}
+            sortable
+            paginated
+            pageSize={15}
+          />
         {/if}
       </Card>
     {/if}
