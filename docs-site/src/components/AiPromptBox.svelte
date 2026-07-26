@@ -2,22 +2,31 @@
   const DOCS_URL = 'https://aadhii-yz.github.io/PocketLedger/llms-full.txt';
 
   const PLATFORMS = [
-    { id: 'claude',     name: 'Claude',     url: 'https://claude.ai/new',                    param: 'q' },
     { id: 'chatgpt',   name: 'ChatGPT',    url: 'https://chatgpt.com/',                      param: 'q' },
-    { id: 'gemini',    name: 'Gemini',     url: 'https://gemini.google.com/app',             param: 'q' },
+    { id: 'claude',     name: 'Claude',     url: 'https://claude.ai/new',                    param: 'q' },
     { id: 'perplexity',name: 'Perplexity', url: 'https://www.perplexity.ai/search',          param: 'q' },
+    { id: 'copy',      name: 'Copy',       url: null,                                        param: null },
   ] as const;
 
   let question = $state('');
-  let platform = $state<typeof PLATFORMS[number]['id']>('claude');
+  let platform = $state<typeof PLATFORMS[number]['id']>('chatgpt');
+  let copied = $state(false);
 
   function submit() {
     const q = question.trim();
     if (!q) return;
     const p = PLATFORMS.find(x => x.id === platform)!;
     const full = `You are an expert assistant for PocketLedger, a multi-location inventory and billing system.\nFull documentation: ${DOCS_URL}\n\n${q}`;
-    const url = new URL(p.url);
-    url.searchParams.set(p.param, full);
+
+    if (p.id === 'copy') {
+      navigator.clipboard.writeText(full);
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+      return;
+    }
+
+    const url = new URL(p.url!);
+    url.searchParams.set(p.param!, full);
     window.open(url.toString(), '_blank', 'noopener,noreferrer');
   }
 
@@ -53,8 +62,14 @@
     <span class="ai-box__hint">
       Context: the full docs will be included automatically.
     </span>
-    <button class="ai-box__send" onclick={submit} disabled={!question.trim()} type="button">
-      Ask {PLATFORMS.find(p => p.id === platform)?.name} →
+    <button class="ai-box__send" class:ai-box__send--copied={copied} onclick={submit} disabled={!question.trim()} type="button">
+      {#if copied}
+        ✓ Copied!
+      {:else if platform === 'copy'}
+        Copy prompt
+      {:else}
+        Ask {PLATFORMS.find(p => p.id === platform)?.name} →
+      {/if}
     </button>
   </div>
 </div>
@@ -168,5 +183,10 @@
   .ai-box__send:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+  }
+
+  .ai-box__send--copied {
+    background: #22c55e;
+    color: white;
   }
 </style>

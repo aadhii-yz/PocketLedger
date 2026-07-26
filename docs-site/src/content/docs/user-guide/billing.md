@@ -3,8 +3,6 @@ title: Billing / POS
 description: Create bills, scan barcodes, process payments, and print receipts.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 The billing screen (`/billing`) is the point-of-sale interface. `pos` role users are sent here automatically after login and see only stock from their assigned shop.
 
 ## Creating a bill

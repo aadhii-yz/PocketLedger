@@ -3,8 +3,6 @@ title: Android Installation
 description: Install PocketLedger on Android — as a PWA or via the companion app APK.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 You have two options on Android:
 
 | Option | Use case |

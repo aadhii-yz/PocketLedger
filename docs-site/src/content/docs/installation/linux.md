@@ -3,8 +3,6 @@ title: Linux Installation
 description: Install the PocketLedger companion app on Linux and configure USB printers via CUPS.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
-
 ## 1. Install system dependencies
 
 The companion app requires WebKit for the embedded browser and WPE for rendering.

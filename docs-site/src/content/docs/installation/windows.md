@@ -3,27 +3,28 @@ title: Windows Installation
 description: Install the PocketLedger companion app on Windows and register USB printers.
 ---
 
-import { Aside, Steps } from '@astrojs/starlight/components';
-
 ## 1. Install the printers in Windows
 
 Both printers must be registered in Windows before the companion app can detect them. This is a one-time setup.
 
 <Steps>
+
 1. Open **Settings → Bluetooth & devices → Printers & scanners**
+
 2. Click **Add device** and wait for the scan
-3. If the printer appears, select it and install it
 
-   If not found automatically, click **Add manually** (the small link under the scan results):
-   - Select **"Add a local printer or network printer with manual settings"**
-   - **Port:** choose **Use an existing port** → select `USB001` (or `USB002` for the second printer). If no USB port appears, select **Create a new port** → type `USB001`
-   - **Driver:** click **Windows Update** to load the full list → search **Generic** → select **Generic / Text Only**
-   - **Printer name:** enter exactly:
-     - `TVS RP 3230` for the receipt printer
-     - `TVS LP 46` for the label printer
-   - Click **Next → Finish**
+3. If the printer appears, select it and install it. Otherwise, click **Add manually** and fill in:
 
-4. Repeat for the second printer using `USB002` as the port
+   | Field | Value |
+   |---|---|
+   | Port | `USB001` (or `USB002` for the second printer) |
+   | Driver | Generic / Text Only |
+   | Printer name | `TVS RP 3230` (receipt) or `TVS LP 46` (label) |
+
+   Click **Next → Finish**.
+
+4. Repeat step 3 for the other printer
+
 </Steps>
 
 <Aside type="caution">

@@ -3,8 +3,6 @@ title: WiFi Setup — LP46 Label Printer
 description: Configure the TVS LP 46 label printer to join your office WiFi network.
 ---
 
-import { Aside, Steps } from '@astrojs/starlight/components';
-
 The TVS LP 46 ships in **SoftAP mode** — it creates its own WiFi hotspot (`DEFAULT_AP_CB8F29`) instead of joining your office network. To print over WiFi, you must configure it once to connect as a Station (client) to your router.
 
 The companion app has a built-in WiFi setup wizard that guides you through this.
@@ -22,6 +20,7 @@ The **Configure WiFi** button appears on the label printer card in the companion
 ## Setup steps
 
 <Steps>
+
 1. **Open the companion app → Settings tab**
 
    The label printer card should show status **SoftAP** or **Not found**. Tap **Configure WiFi**.
@@ -49,6 +48,7 @@ The **Configure WiFi** button appears on the label printer card in the companion
 6. **Switch back to your office WiFi**
 
    The wizard reminds you to reconnect your device to the office network. Tap **Done** — the app immediately scans the LAN to find the printer at its new IP and saves the connection.
+
 </Steps>
 
 ## What if the wizard fails?
@@ -70,6 +70,14 @@ Once the printer has joined your office network:
 
 If the printer is later moved to a different network or reset to factory defaults, its SoftAP mode returns and the button reappears.
 
-## Factory reset
+## Resetting the printer
 
-To reset the printer to SoftAP mode, hold the printer's feed button for 5 seconds while powering on (consult your printer manual for the exact sequence). After reset, the WiFi setup wizard is available again.
+All button operations are done **after** power-on. Turn on the printer, wait for the green LED to be solid (self-test complete, printer idle), then press and hold the button and release when the green LED has flashed the required number of times.
+
+| Function | Flashes | How to |
+|---|---|---|
+| **Restore WiFi defaults** | 6 flashes | Clears the WiFi configuration so the printer returns to SoftAP mode. Use this to re-run the WiFi setup. |
+| **Factory reset** | 4 flashes | Resets **all** printer settings to factory defaults (including WiFi, serial, Ethernet, and print parameters). After this, the printer also returns to SoftAP mode. |
+| **Print self-test page** | 1 flash | Prints a page showing the printer's current configuration — useful for checking the firmware version and network settings. |
+
+After resetting (either WiFi defaults or full factory), the printer reboots into SoftAP mode and the **Configure WiFi** button reappears in the companion app.
