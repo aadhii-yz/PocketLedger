@@ -22,6 +22,7 @@ backend:
 ## copy: copy Svelte build output into pb_public
 copy:
 	@echo ">>> Copying frontend build to pb_public..."
+	rm -rf backend/pb_public
 	cp -r frontend/build backend/pb_public
 
 ## run: build everything then start the server
