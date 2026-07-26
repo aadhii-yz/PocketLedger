@@ -122,6 +122,41 @@ func AdjustStock(app core.App) func(*core.RequestEvent) error {
 	}
 }
 
+type UpdateThresholdRequest struct {
+	StockID   string  `json:"stock_id"`
+	Threshold float64 `json:"low_stock_threshold"`
+}
+
+// UpdateStockThreshold updates the low_stock_threshold for a stock record.
+// This is a narrow endpoint that only changes the threshold field, so stock_entry
+// can set reorder levels without having full PATCH access to the stock collection.
+func UpdateStockThreshold(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		var req UpdateThresholdRequest
+		if err := e.BindBody(&req); err != nil {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "invalid request body"})
+		}
+		if req.StockID == "" {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "stock_id is required"})
+		}
+		if req.Threshold < 0 {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "threshold must be non-negative"})
+		}
+
+		stock, err := app.FindRecordById("stock", req.StockID)
+		if err != nil {
+			return e.JSON(http.StatusNotFound, map[string]string{"message": "stock record not found"})
+		}
+
+		stock.Set("low_stock_threshold", req.Threshold)
+		if err := app.Save(stock); err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		}
+
+		return e.JSON(http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
 // StockAlerts returns products at or below their low_stock_threshold.
 func StockAlerts(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {

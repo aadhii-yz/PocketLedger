@@ -79,6 +79,8 @@ func main() {
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.GET("/stock/alerts", handlers.StockAlerts(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.POST("/stock/threshold", handlers.UpdateStockThreshold(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.GET("/stock/movements", handlers.StockMovements(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 

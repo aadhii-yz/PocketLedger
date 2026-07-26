@@ -16,6 +16,8 @@
     X,
     AlertCircle,
     History,
+    Check,
+    Edit,
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
@@ -69,6 +71,13 @@
   let showProductDropdown = $state(false);
   let saving = $state(false);
   let errorMsg = $state("");
+
+  // ── Reorder threshold editing ───────────────────────────────────────────────
+  let editingThreshold = $state<string | null>(null);
+  let thresholdEditValue = $state("");
+  let savingThreshold = $state(false);
+  let userRole = $derived(pb.authStore.record?.role || "");
+  let canEditThreshold = $derived(userRole === "admin" || userRole === "manager" || userRole === "stock_entry");
 
   let locations = $state<Location[]>([]);
   // Pagination handled by DataTable component
@@ -364,6 +373,26 @@
     } else {
       productSearch = barcode;
       showProductDropdown = true;
+    }
+  }
+
+  // ── Reorder threshold save ─────────────────────────────────────────────────
+  async function saveThreshold(stockId: string) {
+    if (!stockId || thresholdEditValue === "") return;
+    savingThreshold = true;
+    errorMsg = "";
+    try {
+      await customFetch("/stock/threshold", {
+        method: "POST",
+        body: JSON.stringify({ stock_id: stockId, low_stock_threshold: Number(thresholdEditValue) }),
+      });
+      const product = products.find(p => p.stockId === stockId);
+      if (product) product.lowStockThreshold = Number(thresholdEditValue);
+      editingThreshold = null;
+    } catch (e: any) {
+      errorMsg = e.message || "Failed to update reorder threshold";
+    } finally {
+      savingThreshold = false;
     }
   }
 
@@ -722,6 +751,53 @@
             </div>
           {:else if column.header === "Price"}
             <span>₹{row.sellingPrice.toLocaleString()}</span>
+          {:else if column.header === "Reorder At"}
+            {#if canEditThreshold && row.stockId}
+              {#if editingThreshold === row.stockId}
+                <div class="flex items-center gap-1">
+                  <input
+                    type="number"
+                    bind:value={thresholdEditValue}
+                    onkeydown={(e) => {
+                      if (e.key === "Enter") saveThreshold(row.stockId);
+                      if (e.key === "Escape") editingThreshold = null;
+                    }}
+                    class="w-16 px-2 py-1 text-sm border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+                    min="0"
+                    autofocus
+                  />
+                  <button
+                    onclick={() => saveThreshold(row.stockId)}
+                    disabled={savingThreshold}
+                    class="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                    aria-label="Save threshold"
+                  >
+                    <Check class="w-4 h-4" />
+                  </button>
+                  <button
+                    onclick={() => (editingThreshold = null)}
+                    class="p-1 text-muted-foreground hover:bg-muted rounded transition-colors"
+                    aria-label="Cancel"
+                  >
+                    <X class="w-4 h-4" />
+                  </button>
+                </div>
+              {:else}
+                <button
+                  onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
+                  class="flex items-center gap-1 px-2 py-1 rounded hover:bg-muted transition-colors group"
+                >
+                  <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
+                    {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+                  </span>
+                  <Edit class="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
+                </button>
+              {/if}
+            {:else}
+              <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
+                {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+              </span>
+            {/if}
           {:else}
             {row[column.accessor]}
           {/if}
@@ -736,6 +812,7 @@
             { header: "SKU", accessor: "sku", sortable: true },
             { header: "Stock", accessor: "quantity", sortable: true },
             { header: "Price", accessor: "sellingPrice", sortable: true },
+            { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
           ]}
           cell={inventoryCell}
           onrowclick={showMovements}
