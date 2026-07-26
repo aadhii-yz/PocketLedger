@@ -3,6 +3,7 @@
   import { goto } from "$app/navigation";
   import { onMount } from "svelte";
   import { pb, mapRole } from "$lib/pb";
+  import { saveCurrentAccount } from "$lib/accountStore";
   import { fade, fly } from "svelte/transition";
 
   onMount(() => {
@@ -31,6 +32,7 @@
       const authData = await pb
         .collection("users")
         .authWithPassword(email, password);
+      saveCurrentAccount();
       const role = mapRole(authData.record["role"]);
       switch (role) {
         case "admin":

@@ -19,7 +19,10 @@
     History,
     Activity,
     X,
+    CircleHelp,
   } from "lucide-svelte";
+  import AccountSwitcher from "./AccountSwitcher.svelte";
+  import LogoutDialog from "./LogoutDialog.svelte";
   import { goto } from "$app/navigation";
   import { page } from "$app/stores";
   import { onMount } from "svelte";
@@ -139,10 +142,11 @@
     if (isMobile) drawerOpen = false;
   }
 
+  let showLogoutDialog = $state(false);
+
   function handleLogout() {
     drawerOpen = false;
-    pb.authStore.clear();
-    goto("/");
+    showLogoutDialog = true;
   }
 </script>
 
@@ -188,6 +192,13 @@
         </div>
       </div>
 
+      {#if !isCollapsed}
+        <!-- Account Switcher -->
+        <div class="px-3 mb-3">
+          <AccountSwitcher />
+        </div>
+      {/if}
+
       <!-- Navigation -->
       <nav class="flex-1 px-3 space-y-1 overflow-y-auto">
         {#each menuItems as item}
@@ -214,25 +225,41 @@
         {/each}
       </nav>
 
-      <!-- Logout -->
-      <div class="px-3 mt-auto">
-        <button
-          onclick={handleLogout}
-          class="w-full flex items-center gap-3 px-3 py-3 rounded-lg bg-destructive text-destructive-foreground hover:opacity-90 transition-all hover:scale-[1.02] {isCollapsed
+      <!-- Help & Logout -->
+      <div class="px-3 mt-auto space-y-1">
+        <a
+          href="https://aadhii-yz.github.io/PocketLedger/"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-all {isCollapsed
             ? 'justify-center'
             : ''}"
-          title={isCollapsed ? "Logout" : undefined}
+          title={isCollapsed ? "Help & Documentation" : undefined}
         >
-          <LogOut class="w-5 h-5 shrink-0" />
+          <CircleHelp class="w-5 h-5 shrink-0" />
           {#if !isCollapsed}
+            <span
+              transition:slide={{ axis: "x", duration: 200 }}
+              class="overflow-hidden whitespace-nowrap"
+            >
+              Help
+            </span>
+          {/if}
+        </a>
+        {#if !isCollapsed}
+          <button
+            onclick={handleLogout}
+            class="w-full flex items-center gap-3 px-3 py-3 rounded-lg bg-destructive text-destructive-foreground hover:opacity-90 transition-all hover:scale-[1.02]"
+          >
+            <LogOut class="w-5 h-5 shrink-0" />
             <span
               transition:slide={{ axis: "x", duration: 200 }}
               class="overflow-hidden whitespace-nowrap"
             >
               Logout
             </span>
-          {/if}
-        </button>
+          </button>
+        {/if}
       </div>
     </div>
   </aside>
@@ -274,13 +301,17 @@
       </div>
     </div>
 
-    <button
-      onclick={handleLogout}
-      class="ml-auto p-2 hover:bg-sidebar-accent/50 rounded-lg transition-colors"
-      aria-label="Logout"
-    >
-      <LogOut class="w-5 h-5" />
-    </button>
+    <div class="ml-auto flex items-center gap-1">
+      <a
+        href="https://aadhii-yz.github.io/PocketLedger/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="p-2 hover:bg-sidebar-accent/50 rounded-lg transition-colors text-sidebar-foreground/70 hover:text-sidebar-foreground"
+        aria-label="Help & Documentation"
+      >
+        <CircleHelp class="w-5 h-5" />
+      </a>
+    </div>
   </nav>
 
   <!-- Drawer overlay + panel -->
@@ -309,7 +340,23 @@
             <span>{item.label}</span>
           </button>
         {/each}
+        <div class="pt-3 mt-2 border-t border-sidebar-border space-y-1">
+          <div class="-mx-3">
+            <AccountSwitcher dropUp />
+          </div>
+          <button
+            onclick={handleLogout}
+            class="w-full flex items-center gap-3 px-3 py-3 rounded-lg bg-destructive text-destructive-foreground hover:opacity-90 transition-all"
+          >
+            <LogOut class="w-5 h-5 shrink-0" />
+            <span>Logout</span>
+          </button>
+        </div>
       </nav>
     </div>
   {/if}
+{/if}
+
+{#if showLogoutDialog}
+  <LogoutDialog onclose={() => (showLogoutDialog = false)} />
 {/if}
