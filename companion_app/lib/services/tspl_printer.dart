@@ -41,6 +41,38 @@ class TsplPrinter {
     await _sendToConnection(connection, cmds);
   }
 
+  /// Split text into multiple TSPL TEXT lines for rotation=90 wrapping.
+  /// Each wrapped "line" (vertical column) is shifted left by [spacing] dots.
+  /// Returns an empty list if [text] is empty.
+  static List<String> _wrapText90({
+    required String text,
+    required int maxChars,
+    required int startX,
+    required int y,
+    required String font,
+    required int rotation,
+    required int xMultiplier,
+    required int yMultiplier,
+    int spacing = 35,
+  }) {
+    if (text.isEmpty) return [];
+    if (text.length <= maxChars) {
+      return ['TEXT $startX,$y,"$font",$rotation,$xMultiplier,$yMultiplier,"$text"'];
+    }
+    final lines = <String>[];
+    int offset = 0;
+    int x = startX;
+    while (offset < text.length) {
+      final end = (offset + maxChars).clamp(0, text.length);
+      final chunk = text.substring(offset, end);
+      lines.add(
+          'TEXT $x,$y,"$font",$rotation,$xMultiplier,$yMultiplier,"$chunk"');
+      x -= spacing;
+      offset = end;
+    }
+    return lines;
+  }
+
   /// Send a standalone SET RIBBON command to configure Direct Thermal vs
   /// Thermal Transfer.
   static Future<void> setPrintMode({
@@ -190,8 +222,19 @@ class TsplPrinter {
     }
 
     {
-      final s = name.length > 22 ? '${shopName.substring(0, 21)}>' : name;
-      b.writeln('TEXT ${sh ? 345 : 380},$my,"2",90,1,1,"$s"');
+      for (final line in _wrapText90(
+        text: name,
+        maxChars: 22,
+        startX: sh ? 345 : 380,
+        y: my,
+        font: '2',
+        rotation: 90,
+        xMultiplier: 1,
+        yMultiplier: 1,
+        spacing: 32,
+      )) {
+        b.writeln(line);
+      }
     }
 
     // Barcode centered
@@ -262,8 +305,19 @@ class TsplPrinter {
     }
 
     {
-      final s = name.length > 35 ? '${name.substring(0, 34)}>' : name;
-      b.writeln('TEXT ${sh ? 280 : 300},$my,"1",90,1,1,"$s"');
+      for (final line in _wrapText90(
+        text: name,
+        maxChars: 35,
+        startX: sh ? 280 : 300,
+        y: my,
+        font: '1',
+        rotation: 90,
+        xMultiplier: 1,
+        yMultiplier: 1,
+        spacing: 22,
+      )) {
+        b.writeln(line);
+      }
     }
 
     {
@@ -325,35 +379,50 @@ class TsplPrinter {
       b.writeln('TEXT 450,$my,"3",90,1,1,"$s"');
     }
 
-    // 2. PRODUCT NAME — Font "3"
+    // 2. PRODUCT NAME — Font "3" (wrapped, max 4 columns)
+    const int nameSpacing = 38;
+    const int nameMaxChars = 18;
+    final nameCols = ((name.length + nameMaxChars - 1) ~/ nameMaxChars).clamp(1, 4);
+    final wrapShift = (nameCols - 1) * nameSpacing;
     {
-      final s = name.length > 22 ? '${name.substring(0, 21)}>' : name;
-      b.writeln('TEXT ${sh ? 405 : 450},$my,"3",90,1,1,"$s"');
+      for (final line in _wrapText90(
+        text: name,
+        maxChars: nameMaxChars,
+        startX: sh ? 405 : 450,
+        y: my,
+        font: '3',
+        rotation: 90,
+        xMultiplier: 1,
+        yMultiplier: 1,
+        spacing: nameSpacing,
+      )) {
+        b.writeln(line);
+      }
     }
 
-    // 3. BARCODE — Centered vertically at barcodeY = 110
+    // 3. BARCODE — Centered vertically at barcodeY = 110, shifted left if name wraps
     {
-      final int bcX = sh ? 335 : 380;
+      final int bcX = (sh ? 335 : 380) - wrapShift;
       b.writeln('BARCODE $bcX,$barcodeY,"128",45,1,90,2,2,"$barcode"');
     }
 
     // 4. SKU NUMBER — Font "2"
     if (showSku && sku.isNotEmpty) {
-      final int skuX = sh ? 230 : 275;
+      final int skuX = (sh ? 230 : 275) - wrapShift;
       final s = sku.length > 26 ? '${sku.substring(0, 25)}>' : sku;
       b.writeln('TEXT $skuX,$my,"2",90,1,1,"SKU: $s"');
     }
 
     // 5. MRP — Font "2"
     if (showPrice) {
-      final int mrpX = sh ? 190 : 235;
+      final int mrpX = (sh ? 190 : 235) - wrapShift;
       b.writeln(
           'TEXT $mrpX,$my,"2",90,1,1,"MRP: Rs. ${price.toStringAsFixed(2)}"');
     }
 
     // 6. DETAILS — Font "2" (Max 2 lines)
     {
-      int x = sh ? 150 : 195;
+      int x = (sh ? 150 : 195) - wrapShift;
       int c = 0;
       for (final e in details.entries) {
         if (c >= 2) break;

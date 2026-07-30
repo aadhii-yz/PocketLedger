@@ -665,18 +665,21 @@
               <Input
                 label="Selling Price (₹)"
                 type="number"
+                step="any"
                 bind:value={formData.sellingPrice}
                 required
               />
               <Input
                 label="Cost Price (₹)"
                 type="number"
+                step="any"
                 bind:value={formData.costPrice}
                 required
               />
               <Input
                 label="Tax Rate (%)"
                 type="number"
+                step="any"
                 bind:value={formData.taxRate}
               />
             </div>

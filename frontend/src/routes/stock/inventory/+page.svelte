@@ -107,7 +107,7 @@
           pb
             .collection("products")
             .getFullList({ expand: "category", sort: "name" }),
-          pb.collection("stock").getFullList({ expand: "product,location" }),
+          pb.collection("stock").getFullList({ expand: "product,product.category,location" }),
           pb.collection("locations").getFullList({ sort: "name" }),
         ],
       );
