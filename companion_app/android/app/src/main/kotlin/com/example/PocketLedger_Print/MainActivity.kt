@@ -1,4 +1,4 @@
-package com.example.pocketledger_print
+package com.example.PocketLedger_Print
 
 import io.flutter.embedding.android.FlutterActivity
 

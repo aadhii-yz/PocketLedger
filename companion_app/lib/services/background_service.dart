@@ -6,7 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'settings_service.dart';
 import 'print_server.dart';
 
-const _kChannelId = 'pocketledger_print';
+const _kChannelId = 'PocketLedger_Print';
 const _kNotificationId = 888;
 
 Future<void> initBackgroundService() async {
