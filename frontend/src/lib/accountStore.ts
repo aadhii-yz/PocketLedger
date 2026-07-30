@@ -40,11 +40,20 @@ export function removeAccount(email: string): void {
   saveAccounts(accounts);
 }
 
-/** Switch to a saved account: set auth store and reload page */
+const FIRST_ROUTE: Record<string, string> = {
+  pos: '/billing',
+  billing: '/billing',
+  stock_entry: '/stock/products',
+  stock: '/stock/products',
+  manager: '/manager',
+  admin: '/admin/users',
+};
+
+/** Switch to a saved account: set auth store and navigate to the new user's first route */
 export function switchToAccount(acct: SavedAccount): void {
   pb.authStore.save(acct.token, acct.model as any);
-  // Reload so routes, menus, and role-based guards pick up the new user
-  window.location.reload();
+  const target = FIRST_ROUTE[acct.role] ?? '/';
+  window.location.href = target;
 }
 
 /** Save the currently authenticated account */

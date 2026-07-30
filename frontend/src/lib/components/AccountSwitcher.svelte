@@ -85,8 +85,7 @@
       };
       saveAccount(acct);
       // Switch to the newly added account
-      pb.authStore.save(acct.token, acct.model as any);
-      window.location.reload();
+      switchToAccount(acct);
     } catch {
       addError = 'Invalid email or password';
     } finally {

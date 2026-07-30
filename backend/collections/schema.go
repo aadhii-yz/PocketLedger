@@ -131,7 +131,7 @@ func ensureProducts(app core.App) error {
 		col.ViewRule = new("@request.auth.id != ''")
 		col.CreateRule = new(editRole)
 		col.UpdateRule = new(editRole)
-		col.DeleteRule = new("@request.auth.role = 'admin' || @request.auth.role = 'manager'")
+		col.DeleteRule = new("@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'stock_entry'")
 		col.Fields.Add(&core.TextField{Name: "name", Required: true})
 		col.Fields.Add(&core.TextField{Name: "sku", Required: true})
 		col.Fields.Add(&core.TextField{Name: "barcode"})
@@ -157,8 +157,15 @@ func ensureProducts(app core.App) error {
 		return app.Save(col)
 	}
 
-	// Upgrade path — add unique indexes if missing.
+	// Upgrade path — add unique indexes if missing, update DeleteRule for stock_entry.
 	changed := false
+
+	newDeleteRule := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'stock_entry'"
+	if col.DeleteRule == nil || *col.DeleteRule != newDeleteRule {
+		col.DeleteRule = &newDeleteRule
+		changed = true
+	}
+
 	hasSKUIdx, hasBarcodeIdx := false, false
 	for _, idx := range col.Indexes {
 		if strings.Contains(idx, "idx_products_sku") {

@@ -16,12 +16,17 @@ import (
 func main() {
 	app := pocketbase.New()
 
-	// Prevent deleting products that still have stock records.
+	// Cascade-delete related records when a product is deleted.
+	// stock_movements has product as Required: true, so PocketBase blocks the
+	// delete without this cleanup. stock, bill_items, and stock_transfer_items
+	// are also cleaned up to avoid dangling references.
 	app.OnRecordDelete("products").BindFunc(func(e *core.RecordEvent) error {
-		var count int
-		if err := app.DB().NewQuery("SELECT COUNT(*) FROM stock WHERE product = {:id}").
-			Bind(dbx.Params{"id": e.Record.Id}).Row(&count); err == nil && count > 0 {
-			return apis.NewBadRequestError("Cannot delete a product that has stock records. Remove all stock entries first.", nil)
+		id := e.Record.Id
+		for _, table := range []string{"stock", "stock_movements", "bill_items", "stock_transfer_items"} {
+			if _, err := app.DB().NewQuery("DELETE FROM " + table + " WHERE product = {:id}").
+				Bind(dbx.Params{"id": id}).Execute(); err != nil {
+				return err
+			}
 		}
 		return e.Next()
 	})
