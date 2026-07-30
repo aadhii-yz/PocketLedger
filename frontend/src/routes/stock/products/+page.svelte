@@ -65,6 +65,7 @@
   let showPrintDialog = $state(false);
   let printTargetProduct = $state<Product | null>(null);
   let printCopies = $state(1);
+  let printSize = $state("");
   let printSaving = $state(false);
 
   async function loadBarcodeImage(productId: string) {
@@ -207,6 +208,7 @@
   function openPrintDialog(product: Product) {
     printTargetProduct = product;
     printCopies = 1;
+    printSize = "";
     showPrintDialog = true;
   }
 
@@ -214,6 +216,7 @@
     showPrintDialog = false;
     printTargetProduct = null;
     printCopies = 1;
+    printSize = "";
   }
 
   async function doPrintBarcode() {
@@ -221,6 +224,11 @@
     const copies = Math.max(1, Math.min(100, printCopies));
     printSaving = true;
     try {
+      // Merge temporary size into a copy of details — only for this print batch
+      const detailsWithSize = { ...printTargetProduct.details };
+      if (printSize.trim()) {
+        detailsWithSize['Size'] = printSize.trim();
+      }
       const settings = await loadPrintSettings();
       await printBarcode(
         {
@@ -229,7 +237,7 @@
           selling_price: printTargetProduct.sellingPrice,
           sku: printTargetProduct.sku,
           barcode: printTargetProduct.barcode,
-          details: printTargetProduct.details,
+          details: detailsWithSize,
         },
         settings,
         copies,
@@ -1005,18 +1013,32 @@
           Barcode: {printTargetProduct.barcode}
         </p>
       {/if}
-      <div class="mb-4">
-        <label class="block text-sm text-muted-foreground mb-1.5" for="print-copies"
-          >Number of copies</label
-        >
-        <input
-          id="print-copies"
-          type="number"
-          min="1"
-          max="100"
-          bind:value={printCopies}
-          class="w-full px-3 py-2 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-center text-lg"
-        />
+      <div class="mb-4 space-y-3">
+        <div>
+          <label class="block text-sm text-muted-foreground mb-1.5" for="print-size"
+            >Size <span class="text-xs italic">(temporary, this batch only)</span></label
+          >
+          <input
+            id="print-size"
+            type="text"
+            bind:value={printSize}
+            placeholder="e.g. M, L, XL…"
+            class="w-full px-3 py-2 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-center"
+          />
+        </div>
+        <div>
+          <label class="block text-sm text-muted-foreground mb-1.5" for="print-copies"
+            >Number of copies</label
+          >
+          <input
+            id="print-copies"
+            type="number"
+            min="1"
+            max="100"
+            bind:value={printCopies}
+            class="w-full px-3 py-2 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-center text-lg"
+          />
+        </div>
       </div>
       <div class="flex gap-2 justify-end">
         <button
