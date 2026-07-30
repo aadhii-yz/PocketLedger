@@ -18,7 +18,10 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     Map<String, String> details = const {},
+    int copies = 1,
   }) async {
+    // Clamp to a sane range so the printer doesn't run forever
+    final n = copies.clamp(1, 100);
     final cmds = _buildLabel(
       template,
       thermalTransfer: SettingsService.instance.thermalTransfer,
@@ -30,6 +33,7 @@ class TsplPrinter {
       showPrice: showPrice,
       shopName: shopName,
       details: details,
+      copies: n,
     );
     await _sendToConnection(connection, cmds);
   }
@@ -52,7 +56,8 @@ class TsplPrinter {
     return 'SET RIBBON $value\r\n';
   }
 
-  static Future<void> testPrint({required PrinterConnection connection}) async {
+  static Future<void> testPrint({required PrinterConnection connection, int copies = 1}) async {
+    final n = copies.clamp(1, 100);
     final cmds = '${_modeCommand(SettingsService.instance.thermalTransfer)}'
         'SIZE 50 mm, 30 mm\r\n'
         'GAP 2 mm, 0 mm\r\n'
@@ -61,7 +66,7 @@ class TsplPrinter {
         'TEXT 10,5,"3",0,1,1,"TEST PRINT"\r\n'
         'TEXT 10,30,"2",0,1,1,"PocketLedger"\r\n'
         'TEXT 10,55,"1",0,1,1,"Label Printer OK"\r\n'
-        'PRINT 1,1\r\n';
+        'PRINT $n,1\r\n';
     await _sendToConnection(connection, cmds);
   }
 
@@ -76,6 +81,7 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     bool thermalTransfer = false,
+    int copies = 1,
   }) {
     final modeLine = _modeCommand(thermalTransfer);
     switch (template) {
@@ -89,6 +95,7 @@ class TsplPrinter {
           showPrice: showPrice,
           shopName: shopName,
           modeLine: modeLine,
+          copies: copies,
         );
       case 'large':
         return _buildLarge(
@@ -101,6 +108,7 @@ class TsplPrinter {
           shopName: shopName,
           details: details,
           modeLine: modeLine,
+          copies: copies,
         );
       default:
         return _buildStandard(
@@ -113,6 +121,7 @@ class TsplPrinter {
           shopName: shopName,
           details: details,
           modeLine: modeLine,
+          copies: copies,
         );
     }
   }
@@ -128,7 +137,9 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     String modeLine = '',
+    int copies = 1,
   }) {
+    final n = copies.clamp(1, 100);
     final b = StringBuffer();
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 50 mm, 30 mm');
@@ -170,19 +181,19 @@ class TsplPrinter {
 
     {
       int x = sh ? 140 : 175;
-      int n = 0;
+      int c = 0;
       for (final e in details.entries) {
-        if (n >= 2) break;
+        if (c >= 2) break;
         if (e.key.trim().isEmpty) continue;
         final line = '${e.key}: ${e.value}';
         final s = line.length > 22 ? '${line.substring(0, 21)}>' : line;
         b.writeln('TEXT $x,$my,"2",90,1,1,"$s"');
         x -= 35;
-        n++;
+        c++;
       }
     }
 
-    b.writeln('PRINT 1,1');
+    b.writeln('PRINT $n,1');
     return b.toString();
   }
 
@@ -196,7 +207,9 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     String modeLine = '',
+    int copies = 1,
   }) {
+    final n = copies.clamp(1, 100);
     final b = StringBuffer();
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 40 mm, 20 mm');
@@ -235,7 +248,7 @@ class TsplPrinter {
           'TEXT ${sh ? 160 : 180},$my,"1",90,1,1,"MRP: Rs.${price.toStringAsFixed(2)}"');
     }
 
-    b.writeln('PRINT 1,1');
+    b.writeln('PRINT $n,1');
     return b.toString();
   }
 
@@ -250,7 +263,9 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     String modeLine = '',
+    int copies = 1,
   }) {
+    final n = copies.clamp(1, 100);
     final b = StringBuffer();
     if (modeLine.isNotEmpty) b.write(modeLine);
     b.writeln('SIZE 60 mm, 40 mm');
@@ -304,19 +319,19 @@ class TsplPrinter {
     // 6. DETAILS — Font "2" (Max 2 lines)
     {
       int x = sh ? 150 : 195;
-      int n = 0;
+      int c = 0;
       for (final e in details.entries) {
-        if (n >= 2) break;
+        if (c >= 2) break;
         if (e.key.trim().isEmpty) continue;
         final line = '${e.key}: ${e.value}';
         final s = line.length > 26 ? '${line.substring(0, 25)}>' : line;
         b.writeln('TEXT $x,$my,"2",90,1,1,"$s"');
         x -= 38;
-        n++;
+        c++;
       }
     }
 
-    b.writeln('PRINT 1,1');
+    b.writeln('PRINT $n,1');
     return b.toString();
   }
 

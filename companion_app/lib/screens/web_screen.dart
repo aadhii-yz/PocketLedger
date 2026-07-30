@@ -25,6 +25,7 @@ class _WebScreenState extends State<WebScreen> {
       if (data['type'] == 'barcode') {
         final conn = s.barcodeConnection;
         if (conn == null) return;
+        final copies = (data['copies'] as num? ?? 1).toInt();
         await TsplPrinter.printBarcode(
           connection: conn,
           template: s.labelTemplate,
@@ -36,6 +37,7 @@ class _WebScreenState extends State<WebScreen> {
           showPrice: data['show_price'] as bool? ?? true,
           shopName: data['shop_name'] as String? ?? '',
           details: Map<String, String>.from(data['details'] as Map? ?? {}),
+          copies: copies,
         );
       } else if (data['type'] == 'receipt') {
         final conn = s.receiptConnection;

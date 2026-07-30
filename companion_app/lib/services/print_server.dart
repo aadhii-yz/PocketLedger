@@ -66,6 +66,8 @@ class PrintServer {
                 {'error': 'Barcode printer not configured in companion app'}));
       }
 
+      final copies = (body['copies'] as num? ?? 1).toInt();
+
       await TsplPrinter.printBarcode(
         connection: conn,
         template: SettingsService.instance.labelTemplate,
@@ -78,6 +80,7 @@ class PrintServer {
         shopName: body['shop_name'] as String? ?? '',
         details: (body['details'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(k, v.toString())),
+        copies: copies,
       );
 
       return Response.ok(jsonEncode({'ok': true}));
