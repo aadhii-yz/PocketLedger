@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'printer_connection.dart';
@@ -34,6 +35,12 @@ class EscPosPrinter {
     final p = _Buf();
 
     p.cmd([0x1b, 0x40]); // INIT
+
+    // ── Logo ────────────────────────────────────────────────────────────────
+    final logo = d['logo_base64'] as String? ?? '';
+    if (logo.isNotEmpty) {
+      p.renderLogo(logo);
+    }
 
     // ── Header ──────────────────────────────────────────────────────────────
     final shopName = (d['shop_name'] as String? ?? 'Shop');
@@ -326,8 +333,76 @@ if (-not [PL]::Open('$printerName', [ref]\$h, [IntPtr]::Zero)) { throw "OpenPrin
 ''';
 }
 
+/// Decode a base64-encoded BMP image to monochrome raster data for ESC/POS GS 'v' 0.
+/// Returns null if the data is invalid.
+Uint8List? _decodeLogoBmp(String logoBase64) {
+  try {
+    final raw = logoBase64.contains(',')
+        ? logoBase64.split(',').last
+        : logoBase64;
+    final bytes = base64Decode(raw);
+    if (bytes.length < 60) return null;
+
+    final bd = ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length);
+
+    // BITMAPFILEHEADER: offset 10 = bfOffBits
+    final bfOffBits = bd.getUint32(10, Endian.little);
+
+    // BITMAPINFOHEADER at offset 14
+    final width = bd.getInt32(18, Endian.little);
+    final heightRaw = bd.getInt32(22, Endian.little);
+    final height = heightRaw.abs();
+    final bitCount = bd.getUint16(28, Endian.little);
+    final bottomUp = heightRaw > 0;
+
+    if (width <= 0 || height <= 0 || width > 576) return null;
+    if (height > 500) return null;
+
+    final widthBytes = (width + 7) ~/ 8;
+    final rowBytes = ((bitCount * width + 31) ~/ 32) * 4;
+
+    // Allocate output raster (1 bit per pixel, MSB first per byte)
+    final raster = Uint8List(widthBytes * height);
+
+    for (int y = 0; y < height; y++) {
+      final srcY = bottomUp ? (height - 1 - y) : y;
+      final srcRowStart = bfOffBits + srcY * rowBytes;
+
+      for (int x = 0; x < width; x++) {
+        int pixel = 0;
+        final bitOffset = srcRowStart + (x * bitCount) ~/ 8;
+
+        if (bitCount == 1) {
+          final byteVal = bytes[bitOffset];
+          final bmpBit = 7 - (x % 8);
+          pixel = (byteVal >> bmpBit) & 1;
+        } else if (bitCount == 8) {
+          pixel = bytes[bitOffset] < 128 ? 1 : 0;
+        } else {
+          // 24/32-bit: luminance threshold
+          final b = bytes[bitOffset];
+          final g = bytes[bitOffset + 1];
+          final r = bytes[bitOffset + 2];
+          final lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          pixel = lum < 128 ? 1 : 0;
+        }
+
+        if (pixel != 0) {
+          final dstByte = y * widthBytes + (x ~/ 8);
+          raster[dstByte] |= (0x80 >> (x % 8));
+        }
+      }
+    }
+
+    return raster;
+  } catch (_) {
+    return null;
+  }
+}
+
 class _Buf {
   final List<int> _b = [];
+  int lineWidthDots = 384; // 42 chars × ~9.1 dots/char ≈ 384
 
   void cmd(List<int> bytes) => _b.addAll(bytes);
 
@@ -343,6 +418,47 @@ class _Buf {
   void sep([int width = 42]) {
     text('-' * width);
     lf();
+  }
+
+  /// Print a raster bit image (GS 'v' 0) centered on the receipt.
+  void gsV0(Uint8List rasterData, int widthBytes, int height) {
+    // Center horizontally
+    final imgWidthDots = widthBytes * 8;
+    final offsetDots = ((lineWidthDots - imgWidthDots) ~/ 2).clamp(0, lineWidthDots);
+
+    // Use GS 'v' 0 mode = 0 (normal density)
+    // Format: 1D 76 30 m xL xH yL yH d1...dk
+    _b.addAll([0x1d, 0x76, 0x30, 0x00]); // GS v 0 m
+    _b.add(widthBytes & 0xff);
+    _b.add((widthBytes >> 8) & 0xff);
+    _b.add(height & 0xff);
+    _b.add((height >> 8) & 0xff);
+    _b.addAll(rasterData);
+    _b.add(0x0a); // line feed after image
+  }
+
+  /// Render a base64-encoded BMP logo at the top of the receipt (centered).
+  void renderLogo(String logoBase64) {
+    if (logoBase64.isEmpty) return;
+    final raster = _decodeLogoBmp(logoBase64);
+    if (raster == null) return;
+
+    // Determine widthBytes by parsing the BMP header again...
+    // We need width and height. Let's parse them inline.
+    final raw = logoBase64.contains(',')
+        ? logoBase64.split(',').last
+        : logoBase64;
+    try {
+      final bytes = base64Decode(raw);
+      if (bytes.length < 60) return;
+      final bd = ByteData.view(bytes.buffer, bytes.offsetInBytes, bytes.length);
+      final width = bd.getInt32(18, Endian.little);
+      final height = bd.getInt32(22, Endian.little).abs();
+      final widthBytes = (width + 7) ~/ 8;
+      if (widthBytes > 0 && height > 0) {
+        gsV0(raster, widthBytes, height);
+      }
+    } catch (_) {}
   }
 
   Uint8List build() => Uint8List.fromList(_b);

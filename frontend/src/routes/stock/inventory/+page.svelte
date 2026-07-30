@@ -95,6 +95,7 @@
     quantity: "",
     note: "",
     type: "purchase",
+    lowStockThreshold: "",
   });
 
   // ── Data Loading ───────────────────────────────────────────────────────────
@@ -206,6 +207,7 @@
       quantity: "",
       note: "",
       type: "purchase",
+      lowStockThreshold: "",
     };
     productSearch = "";
     showProductDropdown = false;
@@ -243,13 +245,39 @@
       };
 
       stockEntries = [newEntry, ...stockEntries];
+
+      // Capture before closeForm() clears them.
+      const prevProductId = formData.productId;
+      const prevLocationId = formData.locationId;
+      const thresholdStr = formData.lowStockThreshold;
+
       closeForm();
       // Resync from server: the adjust may have created a new (product,
       // location) stock row, so a local id-only patch can't be trusted.
       await loadData();
+
+      // ── Save low stock threshold if a value was entered ─────────────────
+      if (thresholdStr !== "" && prevProductId && prevLocationId) {
+        const thresholdVal = Number(thresholdStr);
+        if (thresholdVal >= 0) {
+          const updatedStock = products.find(
+            (p) => p.id === prevProductId && p.locationId === prevLocationId,
+          );
+          if (updatedStock?.stockId) {
+            await customFetch("/stock/threshold", {
+              method: "POST",
+              body: JSON.stringify({
+                stock_id: updatedStock.stockId,
+                low_stock_threshold: thresholdVal,
+              }),
+            });
+          }
+        }
+      }
+
       // Also refresh movement history if it's showing this product.
-      if (selectedMovProduct?.id === formData.productId) {
-        const refreshed = products.find((p) => p.id === formData.productId);
+      if (selectedMovProduct?.id === prevProductId) {
+        const refreshed = products.find((p) => p.id === prevProductId);
         if (refreshed) showMovements(refreshed);
       }
     } catch (e: any) {
@@ -396,6 +424,25 @@
     }
   }
 
+  // ── Open add stock form with product pre-filled ───────────────────────────
+  function openStockFormForProduct(product: StockProduct, e?: Event) {
+    e?.stopPropagation();
+    formData.productId = product.id;
+    formData.locationId = product.locationId || locations[0]?.id || "";
+    formData.quantity = "";
+    formData.type = "purchase";
+    formData.note = "";
+    formData.lowStockThreshold = product.lowStockThreshold > 0 ? String(product.lowStockThreshold) : "";
+    productSearch = product.name;
+    showProductDropdown = false;
+    showAddForm = true;
+    errorMsg = "";
+    // Scroll to the form after a tick for the transition
+    setTimeout(() => {
+      document.querySelector(".add-stock-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 100);
+  }
+
   // ── Movement type display ──────────────────────────────────────────────────
   const movementColors: Record<string, string> = {
     purchase: "text-green-600 bg-green-50",
@@ -482,7 +529,7 @@
 
     <!-- Add Stock Form -->
     {#if showAddForm}
-      <div transition:slide={{ duration: 300 }}>
+      <div transition:slide={{ duration: 300 }} class="add-stock-form">
         <Card class="mb-6 md:mb-8">
           <h3 class="mb-6 text-lg md:text-xl">Add Stock Entry</h3>
           <form onsubmit={handleSubmit} class="space-y-4">
@@ -623,6 +670,24 @@
                 />
               </div>
 
+              <!-- Low Stock Threshold -->
+              <div class="relative w-full mb-6">
+                <label
+                  class="block mb-2 text-sm text-muted-foreground"
+                  for="thresholdInput"
+                >
+                  Low Stock Alert
+                </label>
+                <input
+                  id="thresholdInput"
+                  type="number"
+                  min="0"
+                  bind:value={formData.lowStockThreshold}
+                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                  placeholder="0"
+                />
+              </div>
+
               <!-- Note -->
               <div class="relative w-full mb-6">
                 <label
@@ -751,6 +816,16 @@
             </div>
           {:else if column.header === "Price"}
             <span>₹{row.sellingPrice.toLocaleString()}</span>
+          {:else if column.header === "Actions"}
+            <div class="flex gap-1">
+              <button
+                onclick={(e) => openStockFormForProduct(row, e)}
+                class="p-2 hover:bg-primary/10 rounded transition-colors"
+                title="Adjust stock"
+              >
+                <Edit class="w-4 h-4 text-primary" />
+              </button>
+            </div>
           {:else if column.header === "Reorder At"}
             {#if canEditThreshold && row.stockId}
               {#if editingThreshold === row.stockId}
@@ -783,15 +858,18 @@
                   </button>
                 </div>
               {:else}
-                <button
-                  onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
-                  class="flex items-center gap-1 px-2 py-1 rounded hover:bg-muted transition-colors group"
-                >
+                <div class="flex items-center gap-2">
                   <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
                     {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
                   </span>
-                  <Edit class="w-3.5 h-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
-                </button>
+                  <button
+                    onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
+                    class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
+                    title="Edit low stock threshold"
+                  >
+                    <Edit class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               {/if}
             {:else}
               <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
@@ -813,6 +891,7 @@
             { header: "Stock", accessor: "quantity", sortable: true },
             { header: "Price", accessor: "sellingPrice", sortable: true },
             { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
+            { header: "Actions" },
           ]}
           cell={inventoryCell}
           onrowclick={showMovements}

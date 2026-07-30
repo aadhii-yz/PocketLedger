@@ -38,6 +38,7 @@ class _WebScreenState extends State<WebScreen> {
           shopName: data['shop_name'] as String? ?? '',
           details: Map<String, String>.from(data['details'] as Map? ?? {}),
           copies: copies,
+          logoBase64: data['logo_base64'] as String? ?? '',
         );
       } else if (data['type'] == 'receipt') {
         final conn = s.receiptConnection;

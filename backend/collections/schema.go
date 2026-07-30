@@ -150,6 +150,7 @@ func ensureProducts(app core.App) error {
 		col.Fields.Add(&core.NumberField{Name: "tax_rate"})
 		col.Fields.Add(&core.JSONField{Name: "details"})
 		col.Fields.Add(&core.FileField{Name: "image", MaxSelect: 1, MaxSize: 5242880})
+		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Indexes = append(col.Indexes,
 			"CREATE UNIQUE INDEX idx_products_sku ON {{products}} (sku)",
 			"CREATE UNIQUE INDEX idx_products_barcode ON {{products}} (barcode) WHERE barcode != ''",
@@ -194,10 +195,35 @@ func ensureProducts(app core.App) error {
 		col.Fields.Add(&core.JSONField{Name: "details"})
 		changed = true
 	}
+
+	hasCreatedField := false
+	for _, f := range col.Fields {
+		if f.GetName() == "created" {
+			hasCreatedField = true
+			break
+		}
+	}
+	if !hasCreatedField {
+		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+		changed = true
+	}
+
 	if !changed {
 		return nil
 	}
-	return app.Save(col)
+	if err := app.Save(col); err != nil {
+		return err
+	}
+	// Back-fill created timestamps for existing rows.
+	if !hasCreatedField {
+		db := app.DB()
+		if _, err := db.NewQuery(
+			"UPDATE products SET created = datetime('now') WHERE created IS NULL OR created = ''",
+		).Execute(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureStock(app core.App) error {
@@ -631,6 +657,10 @@ func ensurePrintSettings(app core.App) error {
 			col.Fields.Add(&core.TextField{Name: "label_template"})
 			changed = true
 		}
+		if col.Fields.GetByName("logo") == nil {
+			col.Fields.Add(&core.FileField{Name: "logo", MaxSelect: 1, MaxSize: 524288}) // 512 KB
+			changed = true
+		}
 		if !changed {
 			return nil
 		}
@@ -656,6 +686,7 @@ func ensurePrintSettings(app core.App) error {
 	col.Fields.Add(&core.TextField{Name: "receipt_printer"})
 	col.Fields.Add(&core.TextField{Name: "label_printer"})
 	col.Fields.Add(&core.TextField{Name: "label_template"})
+	col.Fields.Add(&core.FileField{Name: "logo", MaxSelect: 1, MaxSize: 524288}) // 512 KB
 	return app.Save(col)
 }
 

@@ -12,6 +12,9 @@
     Users,
     Printer,
     Store,
+    Image,
+    Upload,
+    Trash2,
     CheckCircle,
     AlertCircle,
   } from "lucide-svelte";
@@ -38,6 +41,12 @@
   let receiptPrinter = $state("");
   let labelPrinter = $state("");
 
+  // Logo file state
+  let logoFilename = $state("");   // stored filename from PocketBase
+  let logoUrl = $state("");        // full URL for preview
+  let selectedLogoFile = $state<File | null>(null);  // new file to upload
+  let removeLogo = $state(false);   // flag to delete the existing logo
+
   let detectingPrinters = $state(false);
   let detectedPrinters = $state<string[]>([]);
 
@@ -50,6 +59,25 @@
       errorMsg = "No printers found. Make sure QZ Tray is running.";
       setTimeout(() => (errorMsg = ""), 4000);
     }
+  }
+
+  function onLogoSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    selectedLogoFile = file;
+    removeLogo = false;
+    // Show immediate preview
+    const reader = new FileReader();
+    reader.onload = () => { logoUrl = reader.result as string; };
+    reader.readAsDataURL(file);
+  }
+
+  function clearLogo() {
+    selectedLogoFile = null;
+    logoUrl = "";
+    logoFilename = "";
+    removeLogo = true;
   }
 
   onMount(async () => {
@@ -69,6 +97,12 @@
         barcodeShowPrice = r["barcode_show_price"] !== false;
         receiptPrinter = r["receipt_printer"] ?? "";
         labelPrinter = r["label_printer"] ?? "";
+        // Logo
+        const logo = r["logo"] ?? "";
+        if (logo) {
+          logoFilename = logo;
+          logoUrl = pb.files.getUrl(r, logo, { thumb: "0x100" });
+        }
       }
     } catch {
       // no existing settings — defaults are already set
@@ -98,14 +132,45 @@
       return;
     }
     saving = true;
-    const data = parsed.data;
+    const data = parsed.data as Record<string, any>;
     try {
-      if (settingsId) {
-        await pb.collection("print_settings").update(settingsId, data);
-      } else {
-        const rec = await pb.collection("print_settings").create(data);
-        settingsId = rec.id;
+      // Build FormData if a logo file is selected or removal is requested
+      let useFormData = false;
+      const fd = new FormData();
+      if (selectedLogoFile) {
+        fd.append("logo", selectedLogoFile);
+        useFormData = true;
+      } else if (removeLogo) {
+        fd.append("logo", "");
+        useFormData = true;
       }
+      // Add text fields
+      for (const [key, val] of Object.entries(data)) {
+        if (key === "logo") continue;
+        fd.append(key, String(val));
+      }
+
+      if (settingsId) {
+        if (useFormData) {
+          await pb.collection("print_settings").update(settingsId, fd);
+        } else {
+          await pb.collection("print_settings").update(settingsId, data);
+        }
+      } else {
+        const rec = useFormData
+          ? await pb.collection("print_settings").create(fd)
+          : await pb.collection("print_settings").create(data);
+        settingsId = rec.id;
+        if (rec["logo"]) {
+          logoFilename = rec["logo"];
+          logoUrl = pb.files.getUrl(rec, rec["logo"], { thumb: "0x100" });
+        }
+      }
+
+      // Reset logo selection state after save
+      selectedLogoFile = null;
+      removeLogo = false;
+
       successMsg = "Print settings saved.";
       setTimeout(() => (successMsg = ""), 3000);
     } catch (e: any) {
@@ -256,6 +321,60 @@
             </div>
           </Card>
 
+          <!-- Logo Upload -->
+          <Card>
+            <div class="p-6 space-y-4">
+              <h2 class="font-semibold text-lg">Print Logo</h2>
+              <p class="text-sm text-muted-foreground">
+                Upload a monochrome BMP image to print as a logo on receipts and barcode labels.
+                Best results with a small BMP (max 200×100 px, 1-bit monochrome).
+              </p>
+
+              <div class="flex items-start gap-4">
+                {#if logoUrl}
+                  <div class="shrink-0">
+                    <img
+                      src={logoUrl}
+                      alt="Logo preview"
+                      class="border border-border rounded max-w-[120px] max-h-[60px] object-contain"
+                    />
+                  </div>
+                {/if}
+                <div class="flex-1 space-y-2">
+                  <label class="block">
+                    <span class="sr-only">Choose logo image</span>
+                    <input
+                      type="file"
+                      accept=".bmp,image/bmp,image/x-ms-bmp"
+                      onchange={onLogoSelected}
+                      class="block w-full text-sm text-muted-foreground
+                        file:mr-4 file:py-2 file:px-4
+                        file:rounded-lg file:border-0
+                        file:text-sm file:font-semibold
+                        file:bg-primary/10 file:text-primary
+                        hover:file:bg-primary/20
+                        file:cursor-pointer cursor-pointer"
+                    />
+                  </label>
+                  {#if logoUrl && !selectedLogoFile}
+                    <Button onclick={clearLogo} variant="outline" class="text-sm">
+                      <Trash2 class="w-4 h-4 mr-1" />
+                      Remove Logo
+                    </Button>
+                  {/if}
+                </div>
+              </div>
+
+              {#if selectedLogoFile}
+                <div class="flex items-center gap-2 p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-800 text-sm">
+                  <Upload class="w-4 h-4 shrink-0" />
+                  New logo selected: {selectedLogoFile.name}
+                  ({(selectedLogoFile.size / 1024).toFixed(1)} KB)
+                </div>
+              {/if}
+            </div>
+          </Card>
+
           <!-- QZ Tray Printer Configuration -->
           <Card>
             <div class="p-6 space-y-4">
@@ -350,6 +469,11 @@
                 class="mx-auto bg-white border border-dashed border-gray-300 rounded p-3 text-xs font-mono"
                 style="width: 260px; color: #000;"
               >
+                {#if logoUrl}
+                  <div class="flex justify-center mb-1">
+                    <img src={logoUrl} alt="Logo" class="max-h-[30px] object-contain" />
+                  </div>
+                {/if}
                 {#if shopName}
                   <p class="text-center font-bold text-sm">{shopName}</p>
                 {:else}
@@ -418,7 +542,12 @@
                 class="mx-auto bg-white border border-gray-300 rounded p-3 text-center"
                 style="width: 200px;"
               >
-                {#if shopName}
+                {#if logoUrl}
+                  <div class="flex justify-center mb-1">
+                    <img src={logoUrl} alt="Logo" class="max-h-[24px] object-contain" />
+                  </div>
+                {/if}
+              {#if shopName}
                   <p class="text-xs font-bold mb-1">{shopName}</p>
                 {:else}
                   <p class="text-xs font-bold text-gray-400 mb-1">SHOP NAME</p>

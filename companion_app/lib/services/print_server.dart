@@ -81,6 +81,7 @@ class PrintServer {
         details: (body['details'] as Map<String, dynamic>? ?? {})
             .map((k, v) => MapEntry(k, v.toString())),
         copies: copies,
+        logoBase64: body['logo_base64'] as String? ?? '',
       );
 
       return Response.ok(jsonEncode({'ok': true}));

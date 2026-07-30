@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'printer_connection.dart';
@@ -19,6 +20,7 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     int copies = 1,
+    String logoBase64 = '',
   }) async {
     // Clamp to a sane range so the printer doesn't run forever
     final n = copies.clamp(1, 100);
@@ -34,6 +36,7 @@ class TsplPrinter {
       shopName: shopName,
       details: details,
       copies: n,
+      logoBase64: logoBase64,
     );
     await _sendToConnection(connection, cmds);
   }
@@ -54,6 +57,27 @@ class TsplPrinter {
   static String _modeCommand(bool thermalTransfer) {
     final value = thermalTransfer ? 'ON' : 'OFF';
     return 'SET RIBBON $value\r\n';
+  }
+
+  /// Convert a base64-encoded BMP image to TSPL PUTBMP command(s).
+  /// Places the logo at (10, 5) — top-left corner of the label.
+  /// Returns empty string if logoBase64 is empty or invalid.
+  static String _logoCommand(String logoBase64) {
+    if (logoBase64.isEmpty) return '';
+    try {
+      // Strip data URL prefix if present
+      final raw = logoBase64.contains(',')
+          ? logoBase64.split(',').last
+          : logoBase64;
+      final bytes = base64Decode(raw);
+      if (bytes.length < 60) return ''; // too small to be a valid BMP
+
+      // Encode as hex string for PUTBMP
+      final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      return 'PUTBMP 10,5,"$hex"\r\n';
+    } catch (_) {
+      return '';
+    }
   }
 
   static Future<void> testPrint({required PrinterConnection connection, int copies = 1}) async {
@@ -82,8 +106,10 @@ class TsplPrinter {
     Map<String, String> details = const {},
     bool thermalTransfer = false,
     int copies = 1,
+    String logoBase64 = '',
   }) {
     final modeLine = _modeCommand(thermalTransfer);
+    final logoCmds = _logoCommand(logoBase64);
     switch (template) {
       case 'small':
         return _buildSmall(
@@ -95,6 +121,7 @@ class TsplPrinter {
           showPrice: showPrice,
           shopName: shopName,
           modeLine: modeLine,
+          logoCmds: logoCmds,
           copies: copies,
         );
       case 'large':
@@ -108,6 +135,7 @@ class TsplPrinter {
           shopName: shopName,
           details: details,
           modeLine: modeLine,
+          logoCmds: logoCmds,
           copies: copies,
         );
       default:
@@ -121,6 +149,7 @@ class TsplPrinter {
           shopName: shopName,
           details: details,
           modeLine: modeLine,
+          logoCmds: logoCmds,
           copies: copies,
         );
     }
@@ -137,6 +166,7 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     String modeLine = '',
+    String logoCmds = '',
     int copies = 1,
   }) {
     final n = copies.clamp(1, 100);
@@ -147,6 +177,7 @@ class TsplPrinter {
     b.writeln('DIRECTION 0');
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
+    if (logoCmds.isNotEmpty) b.write(logoCmds);
 
     const int my = 35; // Added padding
     const int barcodeY = 80; // Center-aligned barcode Y
@@ -207,6 +238,7 @@ class TsplPrinter {
     bool showPrice = true,
     String shopName = '',
     String modeLine = '',
+    String logoCmds = '',
     int copies = 1,
   }) {
     final n = copies.clamp(1, 100);
@@ -217,6 +249,7 @@ class TsplPrinter {
     b.writeln('DIRECTION 0');
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
+    if (logoCmds.isNotEmpty) b.write(logoCmds);
 
     const int my = 20; // Added padding
     const int barcodeY = 50; // Center-aligned barcode Y
@@ -263,6 +296,7 @@ class TsplPrinter {
     String shopName = '',
     Map<String, String> details = const {},
     String modeLine = '',
+    String logoCmds = '',
     int copies = 1,
   }) {
     final n = copies.clamp(1, 100);
@@ -273,6 +307,7 @@ class TsplPrinter {
     b.writeln('DIRECTION 0');
     b.writeln('REFERENCE 0,0');
     b.writeln('CLS');
+    if (logoCmds.isNotEmpty) b.write(logoCmds);
 
     // my controls top padding for all text lines (moved from 20 -> 40 for left padding effect)
     const int my = 40;

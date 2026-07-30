@@ -1,7 +1,10 @@
 import { pb, PB_URL } from './pb';
-import type { PrintSettings } from '$lib/schemas';
+import type { PrintSettings as PrintSettingsBase } from '$lib/schemas';
 
-export type { PrintSettings } from '$lib/schemas';
+/** Extended print settings that include a pre-fetched base64 logo. */
+export interface PrintSettings extends PrintSettingsBase {
+  logo_base64?: string;
+}
 
 export interface BillPrintItem {
   name: string;
@@ -36,13 +39,32 @@ const defaultSettings: PrintSettings = {
   barcode_show_price: true,
   receipt_printer: '',
   label_printer: '',
+  logo: '',
 };
+
+async function fetchLogoBase64(settingsRecord: any): Promise<string> {
+  try {
+    const logo = settingsRecord['logo'];
+    if (!logo) return '';
+    const url = pb.files.getUrl(settingsRecord, logo);
+    const token = pb.authStore.token;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: token } : {},
+    });
+    if (!res.ok) return '';
+    const blob = await res.blob();
+    return await blobToDataUrl(blob);
+  } catch {
+    return '';
+  }
+}
 
 export async function loadPrintSettings(): Promise<PrintSettings> {
   try {
     const result = await pb.collection('print_settings').getList(1, 1);
     if (result.totalItems > 0) {
       const r = result.items[0];
+      const logoBase64 = await fetchLogoBase64(r);
       return {
         shop_name: r['shop_name'] ?? '',
         shop_address: r['shop_address'] ?? '',
@@ -55,6 +77,8 @@ export async function loadPrintSettings(): Promise<PrintSettings> {
         barcode_show_price: r['barcode_show_price'] !== false,
         receipt_printer: r['receipt_printer'] ?? '',
         label_printer: r['label_printer'] ?? '',
+        logo: r['logo'] ?? '',
+        logo_base64: logoBase64,
       };
     }
   } catch {
@@ -91,6 +115,7 @@ function _flutterPrintBarcode(
     show_price: settings.barcode_show_price,
     shop_name: settings.shop_name,
     copies: copies,
+    logo_base64: settings.logo_base64 ?? '',
   });
   return true;
 }
@@ -101,6 +126,7 @@ function _flutterPrintReceipt(bill: BillPrintData, settings: PrintSettings): boo
   ch.callHandler('FlutterPrint', {
     type: 'receipt',
     bill_number: bill.bill_number,
+    logo_base64: settings.logo_base64 ?? '',
     shop_name: settings.shop_name || bill.shop_name,
     shop_address: settings.shop_address,
     shop_phone: settings.shop_phone,
@@ -158,6 +184,7 @@ async function _companionPrintBarcode(
         show_price: settings.barcode_show_price,
         shop_name: settings.shop_name,
         copies: copies,
+        logo_base64: settings.logo_base64 ?? '',
       }),
       signal: AbortSignal.timeout(5000),
     });
@@ -180,6 +207,7 @@ async function _companionPrintReceipt(bill: BillPrintData, settings: PrintSettin
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         bill_number: bill.bill_number,
+        logo_base64: settings.logo_base64 ?? '',
         shop_name: settings.shop_name || bill.shop_name,
         shop_address: settings.shop_address,
         shop_phone: settings.shop_phone,
@@ -306,6 +334,87 @@ export async function listQZPrinters(): Promise<string[]> {
   }
 }
 
+// ── BMP to ESC/POS raster converter ──────────────────────────────────────────
+
+interface RasterData {
+  widthBytes: number;
+  height: number;
+  data: Uint8Array;
+}
+
+/**
+ * Decode a base64-encoded BMP (any bit depth) to monochrome raster data
+ * suitable for ESC/POS GS 'v' 0 command.
+ */
+function bmpBase64ToRaster(b64: string): RasterData | null {
+  try {
+    // Strip data URL prefix if present
+    const raw = b64.includes(',') ? b64.split(',')[1] : b64;
+    const binaryStr = atob(raw);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    // BITMAPFILEHEADER: offset 10 = bfOffBits (start of pixel data)
+    const bfOffBits = dv.getUint32(10, true);
+
+    // BITMAPINFOHEADER (at offset 14):
+    const width = dv.getInt32(18, true);
+    const heightRaw = dv.getInt32(22, true);
+    const height = Math.abs(heightRaw);
+    const bitCount = dv.getUint16(28, true);
+    const bottomUp = heightRaw > 0;
+
+    if (width <= 0 || height <= 0 || width > 576) return null; // 576 = max for 72mm at 203dpi
+    if (height > 500) return null;
+
+    const widthBytes = Math.ceil(width / 8);
+    const rowBytes = Math.floor((bitCount * width + 31) / 32) * 4;
+
+    // Allocate output raster (1 bit per pixel, MSB first)
+    const raster = new Uint8Array(widthBytes * height);
+
+    for (let y = 0; y < height; y++) {
+      // BMP rows are bottom-up when heightRaw > 0
+      const srcY = bottomUp ? (height - 1 - y) : y;
+      const srcRowStart = bfOffBits + srcY * rowBytes;
+
+      for (let x = 0; x < width; x++) {
+        // Get pixel value
+        let pixel = 0;
+        const bitOffset = srcRowStart + Math.floor(x * bitCount / 8);
+        if (bitCount === 1) {
+          // 1-bit: packed, MSB first
+          const byteVal = bytes[bitOffset];
+          const bmpBit = 7 - (x % 8);
+          pixel = (byteVal >> bmpBit) & 1;
+        } else if (bitCount === 8) {
+          // 8-bit grayscale: threshold at 128
+          pixel = bytes[bitOffset] < 128 ? 1 : 0;
+        } else {
+          // 24/32-bit color: luminance threshold
+          const b = bytes[bitOffset] ?? 0;
+          const g = bytes[bitOffset + 1] ?? 0;
+          const r = bytes[bitOffset + 2] ?? 0;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          pixel = lum < 128 ? 1 : 0;
+        }
+
+        // Set bit in output raster (1 = dot on for thermal printers)
+        if (pixel) {
+          const dstByte = y * widthBytes + Math.floor(x / 8);
+          raster[dstByte] |= (0x80 >> (x % 8));
+        }
+      }
+    }
+
+    return { widthBytes, height, data: raster };
+  } catch {
+    return null;
+  }
+}
+
 // ── ESC/POS ───────────────────────────────────────────────────────────────────
 
 const E = {
@@ -337,6 +446,38 @@ class EscPos {
 
   sep(width = 42): this { return this.line('-'.repeat(width)); }
 
+  /**
+   * Print a raster bit image (GS 'v' 0) from monochrome raster data.
+   * Centers the image horizontally (assuming 42-char column width ≈ 384 dots at 203 DPI).
+   */
+  rasterImage(widthBytes: number, height: number, data: Uint8Array, lineWidthDots: number = 384): this {
+    // Calculate horizontal centering offset in dots
+    const imgWidthDots = widthBytes * 8;
+    const offsetDots = Math.max(0, Math.floor((lineWidthDots - imgWidthDots) / 2));
+    const offsetBytes = Math.floor(offsetDots / 8);
+
+    // Move to center
+    if (offsetBytes > 0) {
+      this.cmd([0x1b, 0x61, 0x01]); // center alignment
+    }
+
+    // GS v 0 m xL xH yL yH d1...dk
+    // m = 48 (normal mode), xL/xH = widthBytes, yL/yH = height
+    const xL = widthBytes & 0xff;
+    const xH = (widthBytes >> 8) & 0xff;
+    const yL = height & 0xff;
+    const yH = (height >> 8) & 0xff;
+
+    this.buf.push(0x1d, 0x76, 0x30, 0x00); // GS 'v' '0' normal mode
+    this.buf.push(xL, xH, yL, yH);
+    for (let i = 0; i < data.length; i++) {
+      this.buf.push(data[i]);
+    }
+
+    this.cmd(E.LF); // line feed after image
+    return this;
+  }
+
   build(): Uint8Array { return new Uint8Array(this.buf); }
 }
 
@@ -350,6 +491,14 @@ function buildReceiptEscPos(bill: BillPrintData, settings: PrintSettings): Uint8
   const p = new EscPos();
 
   p.cmd(E.INIT);
+
+  // Logo raster image (if available)
+  if (settings.logo_base64) {
+    const raster = bmpBase64ToRaster(settings.logo_base64);
+    if (raster) {
+      p.rasterImage(raster.widthBytes, raster.height, raster.data);
+    }
+  }
 
   // Header
   p.cmd(E.CENTER, E.BOLD_ON, E.DBLW_ON).line(shopName.slice(0, 21)).cmd(E.DBLW_OFF, E.BOLD_OFF);
@@ -495,6 +644,8 @@ function buildReceiptHtml(bill: BillPrintData, settings: PrintSettings): string 
     padding: 4mm 3mm;
     color: #000;
   }
+  .shop-logo { text-align: center; margin-bottom: 3px; }
+  .shop-logo img { max-height: 30px; max-width: 180px; }
   .shop-name { font-size: 15px; font-weight: bold; text-align: center; margin-bottom: 2px; }
   .center { text-align: center; }
   .divider { border-top: 1px dashed #000; margin: 4px 0; }
@@ -512,6 +663,7 @@ function buildReceiptHtml(bill: BillPrintData, settings: PrintSettings): string 
 </style>
 </head>
 <body>
+  ${settings.logo_base64 ? `<div class="shop-logo"><img src="${settings.logo_base64}" alt="Logo" /></div>` : ''}
   <p class="shop-name">${esc(shopName)}</p>
   ${settings.shop_address ? `<p class="center">${esc(settings.shop_address)}</p>` : ''}
   ${settings.shop_phone ? `<p class="center">Ph: ${esc(settings.shop_phone)}</p>` : ''}
@@ -591,6 +743,8 @@ function buildBarcodeHtml(
     border: 1px solid #ccc;
     padding: 4mm;
   }
+  .shop-logo { margin-bottom: 2mm; }
+  .shop-logo img { max-height: 24px; max-width: 140px; }
   .shop { font-size: 10px; font-weight: bold; margin-bottom: 3mm; letter-spacing: 0.5px; }
   .barcode-img { width: 100%; height: auto; display: block; margin: 0 auto; }
   .no-barcode { font-size: 12px; font-family: 'Courier New', monospace; letter-spacing: 3px; margin: 4mm 0; }
@@ -669,6 +823,8 @@ function buildMultiBarcodeHtml(
     margin: 2mm auto;
     page-break-inside: avoid;
   }
+  .shop-logo { margin-bottom: 2mm; }
+  .shop-logo img { max-height: 24px; max-width: 140px; }
   .shop { font-size: 10px; font-weight: bold; margin-bottom: 3mm; letter-spacing: 0.5px; }
   .barcode-img { width: 100%; height: auto; display: block; margin: 0 auto; }
   .no-barcode { font-size: 12px; font-family: 'Courier New', monospace; letter-spacing: 3px; margin: 4mm 0; }

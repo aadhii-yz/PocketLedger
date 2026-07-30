@@ -24,7 +24,7 @@
   } from "lucide-svelte";
   import { pb, customFetch } from "$lib/pb";
   import { printBarcode, loadPrintSettings } from "$lib/print";
-  import { ProductFormSchema, type Category, firstError } from "$lib/schemas";
+  import { ProductFormSchema, type Category, type Location, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
 
@@ -137,6 +137,9 @@
   let categoryError = $state("");
   let inlineNewCategory = $state("");
 
+  // ── Locations for initial stock ─────────────────────────────────────────────
+  let locations = $state<Location[]>([]);
+
   let formData = $state({
     name: "",
     sku: "",
@@ -146,6 +149,10 @@
     costPrice: "",
     taxRate: "0",
     details: [] as { key: string; value: string }[],
+    // Initial stock fields — only shown for new products
+    initialStock: "",
+    lowStockThreshold: "",
+    initialLocation: "",
   });
 
   async function loadData() {
@@ -154,7 +161,7 @@
       const [productRecords, categoryRecords] = await Promise.all([
         pb
           .collection("products")
-          .getFullList({ expand: "category", sort: "name" }),
+          .getFullList({ expand: "category", sort: "-created" }),
         pb.collection("categories").getFullList({ sort: "name" }),
       ]);
       const cats: Category[] = categoryRecords.map((c: any) => ({
@@ -163,6 +170,16 @@
         description: c.description || "",
       }));
       categories = cats;
+
+      const locRecords = await pb.collection("locations").getFullList({ sort: "name" });
+      locations = locRecords.map((l: any) => ({
+        id: l.id,
+        name: l.name,
+        type: l.type,
+      }));
+      if (!formData.initialLocation && locations.length > 0) {
+        formData.initialLocation = locations[0].id;
+      }
       products = productRecords.map((p: any) => ({
         id: p.id,
         name: p.name,
@@ -196,6 +213,9 @@
       costPrice: "",
       taxRate: "0",
       details: [],
+      initialStock: "",
+      lowStockThreshold: "",
+      initialLocation: locations[0]?.id || "",
     };
     editingProduct = null;
     showAddForm = false;
@@ -348,7 +368,43 @@
       if (editingProduct) {
         await pb.collection("products").update(editingProduct.id, data);
       } else {
-        await pb.collection("products").create(data);
+        const newProduct = await pb.collection("products").create(data);
+
+        // ── Create initial stock record if quantity provided ───────────────
+        const initialQty = Number(formData.initialStock);
+        const threshold = Number(formData.lowStockThreshold);
+        const locId = formData.initialLocation;
+
+        if (initialQty > 0 && locId) {
+          await customFetch("/stock/adjust", {
+            method: "POST",
+            body: JSON.stringify({
+              product_id: newProduct.id,
+              location_id: locId,
+              quantity: initialQty,
+              type: "purchase",
+              note: "Initial stock on product creation",
+            }),
+          });
+
+          // If threshold is set, find the stock record and update it.
+          if (threshold > 0) {
+            const stockRecords = await pb
+              .collection("stock")
+              .getFullList({
+                filter: `product = "${newProduct.id}" && location = "${locId}"`,
+              });
+            if (stockRecords.length > 0) {
+              await customFetch("/stock/threshold", {
+                method: "POST",
+                body: JSON.stringify({
+                  stock_id: stockRecords[0].id,
+                  low_stock_threshold: threshold,
+                }),
+              });
+            }
+          }
+        }
       }
       await loadData();
       resetForm();
@@ -374,6 +430,10 @@
         key,
         value: String(value),
       })),
+      // Reset initial stock fields when editing (they are hidden)
+      initialStock: "",
+      lowStockThreshold: "",
+      initialLocation: locations[0]?.id || "",
     };
     generatedBarcode = product.barcode;
     showAddForm = true;
@@ -395,6 +455,9 @@
         key,
         value: String(value),
       })),
+      initialStock: "",
+      lowStockThreshold: "",
+      initialLocation: locations[0]?.id || "",
     };
     generatedBarcode = "";
     showAddForm = true;
@@ -617,6 +680,45 @@
                 bind:value={formData.taxRate}
               />
             </div>
+
+            <!-- Initial Stock Section — only for new products -->
+            {#if !editingProduct}
+              <hr class="border-border my-2" />
+              <h4 class="text-sm font-medium text-muted-foreground mb-3">
+                Initial Stock (optional)
+              </h4>
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div class="relative w-full mb-6">
+                  <label
+                    class="block mb-2 text-sm text-muted-foreground"
+                    for="init-loc"
+                    >Location</label
+                  >
+                  <select
+                    id="init-loc"
+                    bind:value={formData.initialLocation}
+                    class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                  >
+                    <option value="">Select location</option>
+                    {#each locations as loc}
+                      <option value={loc.id}>{loc.name}</option>
+                    {/each}
+                  </select>
+                </div>
+                <Input
+                  label="Initial Stock Qty"
+                  type="number"
+                  bind:value={formData.initialStock}
+                  placeholder="0"
+                />
+                <Input
+                  label="Low Stock Alert"
+                  type="number"
+                  bind:value={formData.lowStockThreshold}
+                  placeholder="0"
+                />
+              </div>
+            {/if}
 
             <!-- Product Details (key-value pairs) -->
             <div class="space-y-3">
