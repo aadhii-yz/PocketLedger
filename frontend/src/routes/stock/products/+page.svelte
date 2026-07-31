@@ -47,6 +47,8 @@
     costPrice: number;
     taxRate: number;
     details: Record<string, string>;
+    totalStock: number;
+    lowStock: boolean;
   }
 
   let products = $state<Product[]>([]);
@@ -180,18 +182,45 @@
       if (!formData.initialLocation && locations.length > 0) {
         formData.initialLocation = locations[0].id;
       }
-      products = productRecords.map((p: any) => ({
-        id: p.id,
-        name: p.name,
-        sku: p.sku || "",
-        barcode: p.barcode || "",
-        categoryId: p.category || "",
-        category: p.expand?.category?.name || "",
-        sellingPrice: p.selling_price || 0,
-        costPrice: p.cost_price || 0,
-        taxRate: p.tax_rate || 0,
-        details: p.details || {},
-      }));
+      const stockRecords = await pb
+        .collection("stock")
+        .getFullList({ fields: "product,quantity,low_stock_threshold" });
+
+      // Aggregate stock per product: total qty + low-stock flag
+      const stockMap = new Map<string, { total: number; low: boolean }>();
+      for (const s of stockRecords) {
+        const pid = s["product"] as string;
+        const qty = s["quantity"] as number || 0;
+        const threshold = s["low_stock_threshold"] as number || 0;
+        const existing = stockMap.get(pid);
+        if (existing) {
+          existing.total += qty;
+          if (threshold > 0 && qty <= threshold) existing.low = true;
+        } else {
+          stockMap.set(pid, {
+            total: qty,
+            low: threshold > 0 && qty <= threshold,
+          });
+        }
+      }
+
+      products = productRecords.map((p: any) => {
+        const stockInfo = stockMap.get(p.id) || { total: 0, low: false };
+        return {
+          id: p.id,
+          name: p.name,
+          sku: p.sku || "",
+          barcode: p.barcode || "",
+          categoryId: p.category || "",
+          category: p.expand?.category?.name || "",
+          sellingPrice: p.selling_price || 0,
+          costPrice: p.cost_price || 0,
+          taxRate: p.tax_rate || 0,
+          details: p.details || {},
+          totalStock: stockInfo.total,
+          lowStock: stockInfo.low,
+        };
+      });
     } catch (e) {
       errorMsg = "Failed to load products";
     } finally {
@@ -512,6 +541,7 @@
     { header: "SKU", accessor: "sku", sortable: true },
     { header: "Product Name", accessor: "name", sortable: true },
     { header: "Category", accessor: "category", sortable: true },
+    { header: "Stock", accessor: "totalStock", sortable: true },
     { header: "Selling Price", accessor: "sellingPrice", sortable: true },
     { header: "Cost Price", accessor: "costPrice", sortable: true },
     { header: "Tax", accessor: "taxRate", sortable: true },
@@ -1041,6 +1071,22 @@
             <span class="px-2 py-1 bg-primary/10 text-primary rounded text-sm"
               >{row.category}</span
             >
+          {:else if column.header === "Stock"}
+            <span
+              class="tabular-nums font-medium {row.totalStock === 0
+                ? 'text-destructive'
+                : row.lowStock
+                  ? 'text-amber-600'
+                  : 'text-green-600'}"
+              title={row.lowStock
+                ? 'Low stock at one or more locations'
+                : undefined}
+            >
+              {#if row.lowStock && row.totalStock > 0}
+                <AlertCircle class="w-3.5 h-3.5 inline -mt-0.5 mr-1" />
+              {/if}
+              {row.totalStock}
+            </span>
           {:else if column.header === "Selling Price"}
             <span>₹{row.sellingPrice.toLocaleString()}</span>
           {:else if column.header === "Cost Price"}
