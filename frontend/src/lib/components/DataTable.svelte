@@ -54,10 +54,16 @@
       typeof column.accessor === "function"
         ? column.header
         : String(column.accessor);
-    if (sortKey === key) {
-      sortDir = sortDir === "asc" ? "desc" : "asc";
-    } else {
+    if (sortKey !== key) {
+      // First click on a new column: sort ascending.
       sortKey = key;
+      sortDir = "asc";
+    } else if (sortDir === "asc") {
+      // Second click on the same column: sort descending.
+      sortDir = "desc";
+    } else {
+      // Third click on the same column: back to natural order.
+      sortKey = null;
       sortDir = "asc";
     }
   }

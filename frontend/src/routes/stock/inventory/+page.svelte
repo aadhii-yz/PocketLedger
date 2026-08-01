@@ -18,7 +18,11 @@
     History,
     Check,
     Edit,
+    LayoutList,
+    CheckCircle2,
   } from "lucide-svelte";
+  import type { ComponentType } from "svelte";
+  import type { Icon } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
   import { type Location } from "$lib/schemas";
@@ -59,6 +63,28 @@
     created: string;
   }
 
+  interface ProductAggRow extends StockProduct {
+    totalQuantity: number;
+    locationCount: number;
+    isLow: boolean;
+    locations: {
+      locationName: string;
+      quantity: number;
+      lowStockThreshold: number;
+      low: boolean;
+    }[];
+  }
+
+  interface LocationAggRow {
+    id: string;
+    name: string;
+    type: string;
+    productCount: number;
+    totalUnits: number;
+    totalValue: number;
+    lowCount: number;
+  }
+
   // ── State ──────────────────────────────────────────────────────────────────
   let products = $state<StockProduct[]>([]);
   let loading = $state(true);
@@ -71,6 +97,17 @@
   let showProductDropdown = $state(false);
   let saving = $state(false);
   let errorMsg = $state("");
+
+  // ── View mode ──────────────────────────────────────────────────────────────
+  type ViewMode = "normal" | "products" | "locations" | "reorder";
+  let viewMode = $state<ViewMode>("normal");
+
+  const viewOptions: { value: ViewMode; label: string; icon: ComponentType<Icon> }[] = [
+    { value: "normal", label: "Normal", icon: LayoutList },
+    { value: "products", label: "By Product", icon: Package },
+    { value: "locations", label: "By Location", icon: Store },
+    { value: "reorder", label: "Reorder", icon: AlertTriangle },
+  ];
 
   // ── Reorder threshold editing ───────────────────────────────────────────────
   let editingThreshold = $state<string | null>(null);
@@ -384,6 +421,190 @@
         p.barcode.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q),
     );
+  });
+
+  // ── View mode derived data ────────────────────────────────────────────────
+  // One row per product: quantity summed across all locations, with a
+  // per-location breakdown for the Locations column.
+  let productAggRows = $derived.by(() => {
+    const map = new Map<string, ProductAggRow>();
+    for (const p of products) {
+      let agg = map.get(p.id);
+      if (!agg) {
+        agg = {
+          id: p.id,
+          stockId: "",
+          name: p.name,
+          sku: p.sku,
+          barcode: p.barcode,
+          category: p.category,
+          locationId: "",
+          locationName: "—",
+          sellingPrice: p.sellingPrice,
+          quantity: 0,
+          totalQuantity: 0,
+          lowStockThreshold: 0,
+          locationCount: 0,
+          isLow: false,
+          locations: [],
+        };
+        map.set(p.id, agg);
+      }
+      agg.quantity += p.quantity;
+      agg.totalQuantity = agg.quantity;
+      if (!p.locationId) continue;
+      agg.locationCount++;
+      if (agg.stockId === "") agg.stockId = p.stockId;
+      if (agg.locationId === "") {
+        agg.locationId = p.locationId;
+        agg.lowStockThreshold = p.lowStockThreshold;
+      }
+      const low = p.lowStockThreshold > 0 && p.quantity <= p.lowStockThreshold;
+      if (low) agg.isLow = true;
+      agg.locations.push({
+        locationName: p.locationName,
+        quantity: p.quantity,
+        lowStockThreshold: p.lowStockThreshold,
+        low,
+      });
+    }
+    return [...map.values()];
+  });
+
+  // One row per location: number of products, total units, total value.
+  let locationAggRows = $derived.by(() => {
+    const map = new Map<string, LocationAggRow>();
+    for (const p of products) {
+      if (!p.locationId) continue;
+      let row = map.get(p.locationId);
+      if (!row) {
+        const loc = locations.find((l) => l.id === p.locationId);
+        row = {
+          id: p.locationId,
+          name: p.locationName,
+          type: loc?.type || "",
+          productCount: 0,
+          totalUnits: 0,
+          totalValue: 0,
+          lowCount: 0,
+        };
+        map.set(p.locationId, row);
+      }
+      row.productCount++;
+      row.totalUnits += p.quantity;
+      row.totalValue += p.sellingPrice * p.quantity;
+      if (p.lowStockThreshold > 0 && p.quantity <= p.lowStockThreshold) {
+        row.lowCount++;
+      }
+    }
+    return [...map.values()];
+  });
+
+  let productsFiltered = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return productAggRows;
+    return productAggRows.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        r.sku.toLowerCase().includes(q) ||
+        r.barcode.toLowerCase().includes(q),
+    );
+  });
+
+  let locationsFiltered = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return locationAggRows;
+    return locationAggRows.filter(
+      (r) => r.name.toLowerCase().includes(q) || r.type.toLowerCase().includes(q),
+    );
+  });
+
+  function isLowStock(p: StockProduct) {
+    return p.lowStockThreshold > 0 && p.quantity <= p.lowStockThreshold;
+  }
+
+  let needsReorderRows = $derived(filteredProducts.filter(isLowStock));
+  let healthyRows = $derived(filteredProducts.filter((p) => !isLowStock(p)));
+
+  let viewRows: any[] = $derived.by(() => {
+    switch (viewMode) {
+      case "products":
+        return productsFiltered;
+      case "locations":
+        return locationsFiltered;
+      default:
+        return filteredProducts;
+    }
+  });
+
+  let viewColumns: any[] = $derived.by(() => {
+    switch (viewMode) {
+      case "products":
+        return [
+          { header: "Product Name", accessor: "name", sortable: true },
+          { header: "Category", accessor: "category", sortable: true },
+          { header: "SKU", accessor: "sku", sortable: true },
+          { header: "Total Stock", accessor: "totalQuantity", sortable: true },
+          {
+            header: "Locations",
+            accessor: (r: any) =>
+              r.locations.map((l: any) => `${l.locationName}:${l.quantity}`).join(", "),
+            sortable: true,
+          },
+          { header: "Price", accessor: "sellingPrice", sortable: true },
+          { header: "Actions" },
+        ];
+      case "locations":
+        return [
+          { header: "Location", accessor: "name", sortable: true },
+          { header: "Type", accessor: "type", sortable: true },
+          { header: "Products", accessor: "productCount", sortable: true },
+          { header: "Total Units", accessor: "totalUnits", sortable: true },
+          { header: "Stock Value", accessor: "totalValue", sortable: true },
+          { header: "Low Items", accessor: "lowCount", sortable: true },
+        ];
+      default:
+        return [
+          { header: "Product Name", accessor: "name", sortable: true },
+          { header: "Location", accessor: "locationName", sortable: true },
+          { header: "Category", accessor: "category", sortable: true },
+          { header: "SKU", accessor: "sku", sortable: true },
+          { header: "Stock", accessor: "quantity", sortable: true },
+          { header: "Price", accessor: "sellingPrice", sortable: true },
+          { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
+          { header: "Actions" },
+        ];
+    }
+  });
+
+  let activeRows = $derived.by(() => {
+    switch (viewMode) {
+      case "products":
+        return productsFiltered;
+      case "locations":
+        return locationsFiltered;
+      case "reorder":
+        return [...needsReorderRows, ...healthyRows];
+      default:
+        return filteredProducts;
+    }
+  });
+
+  let baseRowCount = $derived(
+    viewMode === "locations" ? locations.length : products.length,
+  );
+
+  let emptyText = $derived.by(() => {
+    if (searchQuery.trim()) return `No results match "${searchQuery.trim()}"`;
+    switch (viewMode) {
+      case "locations":
+        return "No locations in stock yet.";
+      case "reorder":
+        return "No stock records found.";
+      default:
+        return "No products in stock yet.";
+    }
   });
 
   // Pagination handled by DataTable component
@@ -742,78 +963,53 @@
       </div>
     {/if}
 
-    <!-- Current Stock Levels Table -->
-    <Card class="mb-6 md:mb-8">
-      <div
-        class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5"
-      >
-        <h3 class="text-lg md:text-xl">
-          Current Stock Levels
-          <span class="ml-2 text-sm font-normal text-muted-foreground">
-            ({filteredProducts.length}{searchQuery
-              ? ` of ${products.length}`
-              : ""})
-          </span>
-        </h3>
-
-        <!-- Search -->
-        <div class="relative w-full sm:w-72">
-          <Search
-            class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
-          />
-          <input
-            type="text"
-            bind:value={searchQuery}
-            bind:this={searchInputEl}
-            placeholder="Search by product name…"
-            class="w-full pl-9 pr-9 py-2 text-sm border border-border rounded-full bg-muted/40 outline-none focus:ring-2 focus:ring-ring transition-all"
-          />
-          {#if searchQuery}
-            <button
-              onclick={() => { searchQuery = ""; }}
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <X class="w-3.5 h-3.5" />
-            </button>
-          {/if}
-        </div>
-      </div>
-
-      {#if loading}
-        <LoadingSpinner />
-      {:else if filteredProducts.length === 0}
-        <div class="text-center py-12 text-muted-foreground">
-          <Package class="w-10 h-10 mx-auto mb-3 opacity-30" />
-          <p class="text-sm">
-            {searchQuery
-              ? `No products match "${searchQuery}"`
-              : "No products in stock yet."}
-          </p>
-        </div>
-      {:else}
-        <!-- Table with clickable rows -->
-        {#snippet inventoryCell(row: any, column: any)}
-          {#if column.header === "Location"}
-            <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm">{row.locationName}</span>
-          {:else if column.header === "Category"}
-            <span class="px-2 py-1 bg-muted rounded text-sm">{row.category}</span>
-          {:else if column.header === "SKU"}
-            <span class="font-mono text-sm">{row.sku}</span>
-          {:else if column.header === "Stock"}
+      {#snippet inventoryCell(row: any, column: any)}
+        {#if viewMode === "products"}
+          {#if column.header === "Total Stock"}
             <div class="flex items-center gap-2">
               <span
-                class="font-medium {row.quantity === 0
-                  ? 'text-destructive'
-                  : row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold
-                    ? 'text-yellow-600'
+                class="font-medium {row.isLow
+                  ? 'text-yellow-600'
+                  : row.quantity === 0
+                    ? 'text-destructive'
                     : 'text-green-600'}"
               >
                 {row.quantity}
               </span>
-              {#if row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold}
+              {#if row.isLow}
                 <AlertTriangle class="w-4 h-4 text-yellow-500" />
               {/if}
+              {#if row.locationCount > 0}
+                <span class="text-xs text-muted-foreground">
+                  ({row.locationCount} loc)
+                </span>
+              {/if}
             </div>
+          {:else if column.header === "Locations"}
+            <div class="flex flex-wrap gap-1.5">
+              {#if row.locations.length === 0}
+                <span class="text-xs text-muted-foreground">—</span>
+              {:else}
+                {#each row.locations as loc (loc.locationName)}
+                  <span
+                    title="Qty: {loc.quantity}{loc.lowStockThreshold > 0
+                      ? ` · Reorder at ${loc.lowStockThreshold}`
+                      : ""}"
+                    class="px-2 py-0.5 rounded text-xs font-medium {loc.low
+                      ? 'bg-yellow-50 text-yellow-700'
+                      : loc.quantity === 0
+                        ? 'bg-red-50 text-red-600'
+                        : 'bg-muted text-foreground'}"
+                  >
+                    {loc.locationName}: {loc.quantity}
+                  </span>
+                {/each}
+              {/if}
+            </div>
+          {:else if column.header === "Category"}
+            <span class="px-2 py-1 bg-muted rounded text-sm">{row.category}</span>
+          {:else if column.header === "SKU"}
+            <span class="font-mono text-sm">{row.sku}</span>
           {:else if column.header === "Price"}
             <span>₹{row.sellingPrice.toLocaleString()}</span>
           {:else if column.header === "Actions"}
@@ -826,75 +1022,227 @@
                 <Edit class="w-4 h-4 text-primary" />
               </button>
             </div>
-          {:else if column.header === "Reorder At"}
-            {#if canEditThreshold && row.stockId}
-              {#if editingThreshold === row.stockId}
-                <div class="flex items-center gap-1">
-                  <input
-                    type="number"
-                    bind:value={thresholdEditValue}
-                    onkeydown={(e) => {
-                      if (e.key === "Enter") saveThreshold(row.stockId);
-                      if (e.key === "Escape") editingThreshold = null;
-                    }}
-                    class="w-16 px-2 py-1 text-sm border border-border rounded outline-none focus:ring-1 focus:ring-ring"
-                    min="0"
-                    autofocus
-                  />
-                  <button
-                    onclick={() => saveThreshold(row.stockId)}
-                    disabled={savingThreshold}
-                    class="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
-                    aria-label="Save threshold"
-                  >
-                    <Check class="w-4 h-4" />
-                  </button>
-                  <button
-                    onclick={() => (editingThreshold = null)}
-                    class="p-1 text-muted-foreground hover:bg-muted rounded transition-colors"
-                    aria-label="Cancel"
-                  >
-                    <X class="w-4 h-4" />
-                  </button>
-                </div>
-              {:else}
-                <div class="flex items-center gap-2">
-                  <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
-                    {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
-                  </span>
-                  <button
-                    onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
-                    class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
-                    title="Edit low stock threshold"
-                  >
-                    <Edit class="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              {/if}
-            {:else}
-              <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
-                {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+          {:else}
+            {row[column.accessor]}
+          {/if}
+        {:else if viewMode === "locations"}
+          {#if column.header === "Type"}
+            <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm">{row.type}</span>
+          {:else if column.header === "Stock Value"}
+            <span>₹{row.totalValue.toLocaleString()}</span>
+          {:else if column.header === "Low Items"}
+            {#if row.lowCount > 0}
+              <span class="px-2 py-1 bg-yellow-50 text-yellow-700 rounded text-sm">
+                {row.lowCount} need reorder
               </span>
+            {:else}
+              <span class="text-muted-foreground">—</span>
             {/if}
           {:else}
             {row[column.accessor]}
           {/if}
-        {/snippet}
+        {:else if column.header === "Location"}
+          <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm">{row.locationName}</span>
+        {:else if column.header === "Category"}
+          <span class="px-2 py-1 bg-muted rounded text-sm">{row.category}</span>
+        {:else if column.header === "SKU"}
+          <span class="font-mono text-sm">{row.sku}</span>
+        {:else if column.header === "Stock"}
+          <div class="flex items-center gap-2">
+            <span
+              class="font-medium {row.quantity === 0
+                ? 'text-destructive'
+                : row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold
+                  ? 'text-yellow-600'
+                  : 'text-green-600'}"
+            >
+              {row.quantity}
+            </span>
+            {#if row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold}
+              <AlertTriangle class="w-4 h-4 text-yellow-500" />
+            {/if}
+          </div>
+        {:else if column.header === "Price"}
+          <span>₹{row.sellingPrice.toLocaleString()}</span>
+        {:else if column.header === "Actions"}
+          <div class="flex gap-1">
+            <button
+              onclick={(e) => openStockFormForProduct(row, e)}
+              class="p-2 hover:bg-primary/10 rounded transition-colors"
+              title="Adjust stock"
+            >
+              <Edit class="w-4 h-4 text-primary" />
+            </button>
+          </div>
+        {:else if column.header === "Reorder At"}
+          {#if canEditThreshold && row.stockId}
+            {#if editingThreshold === row.stockId}
+              <div class="flex items-center gap-1">
+                <input
+                  type="number"
+                  bind:value={thresholdEditValue}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") saveThreshold(row.stockId);
+                    if (e.key === "Escape") editingThreshold = null;
+                  }}
+                  class="w-16 px-2 py-1 text-sm border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+                  min="0"
+                  autofocus
+                />
+                <button
+                  onclick={() => saveThreshold(row.stockId)}
+                  disabled={savingThreshold}
+                  class="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
+                  aria-label="Save threshold"
+                >
+                  <Check class="w-4 h-4" />
+                </button>
+                <button
+                  onclick={() => (editingThreshold = null)}
+                  class="p-1 text-muted-foreground hover:bg-muted rounded transition-colors"
+                  aria-label="Cancel"
+                >
+                  <X class="w-4 h-4" />
+                </button>
+              </div>
+            {:else}
+              <div class="flex items-center gap-2">
+                <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
+                  {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+                </span>
+                <button
+                  onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
+                  class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
+                  title="Edit low stock threshold"
+                >
+                  <Edit class="w-3.5 h-3.5" />
+                </button>
+              </div>
+            {/if}
+          {:else}
+            <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
+              {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+            </span>
+          {/if}
+        {:else}
+          {row[column.accessor]}
+        {/if}
+      {/snippet}
+
+    <!-- Current Stock Levels Table -->
+    <Card class="mb-6 md:mb-8">
+      <div
+        class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5"
+      >
+        <h3 class="text-lg md:text-xl">
+          Current Stock Levels
+          <span class="ml-2 text-sm font-normal text-muted-foreground">
+            ({activeRows.length}{searchQuery
+              ? ` of ${baseRowCount}`
+              : ""})
+          </span>
+        </h3>
+
+        <div
+          class="flex flex-col md:flex-row items-stretch md:items-center gap-3 w-full md:w-auto"
+        >
+          <!-- View selector -->
+          <div
+            class="flex items-center gap-1 p-1 bg-muted/60 border border-border rounded-full overflow-x-auto shrink-0"
+          >
+            {#each viewOptions as { value: optValue, label: optLabel, icon: OptIcon } (optValue)}
+              <button
+                type="button"
+                onclick={() => (viewMode = optValue)}
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm whitespace-nowrap transition-colors {viewMode === optValue
+                  ? 'bg-primary text-primary-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-background'}"
+                title={optLabel}
+              >
+                <OptIcon class="w-3.5 h-3.5" />
+                {optLabel}
+              </button>
+            {/each}
+          </div>
+
+          <!-- Search -->
+          <div class="relative w-full sm:w-72">
+            <Search
+              class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+            />
+            <input
+              type="text"
+              bind:value={searchQuery}
+              bind:this={searchInputEl}
+              placeholder="Search by product name…"
+              class="w-full pl-9 pr-9 py-2 text-sm border border-border rounded-full bg-muted/40 outline-none focus:ring-2 focus:ring-ring transition-all"
+            />
+            {#if searchQuery}
+              <button
+                onclick={() => { searchQuery = ""; }}
+                class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <X class="w-3.5 h-3.5" />
+              </button>
+            {/if}
+          </div>
+        </div>
+      </div>
+
+
+
+      {#if loading}
+        <LoadingSpinner />
+      {:else if activeRows.length === 0}
+        <div class="text-center py-12 text-muted-foreground">
+          <Package class="w-10 h-10 mx-auto mb-3 opacity-30" />
+          <p class="text-sm">{emptyText}</p>
+        </div>
+      {:else if viewMode === "reorder"}
+        {#if needsReorderRows.length > 0}
+          <div class="mb-6">
+            <div class="flex items-center gap-2 mb-3">
+              <AlertTriangle class="w-4 h-4 text-yellow-500" />
+              <h4 class="font-medium text-yellow-700">
+                Needs Reorder ({needsReorderRows.length})
+              </h4>
+            </div>
+            <DataTable
+              data={needsReorderRows}
+              columns={viewColumns}
+              cell={inventoryCell}
+              onrowclick={showMovements}
+              sortable
+              paginated
+              pageSize={pageSize}
+            />
+          </div>
+        {/if}
+        <div>
+          <div class="flex items-center gap-2 mb-3">
+            <CheckCircle2 class="w-4 h-4 text-green-600" />
+            <h4 class="font-medium text-green-700">
+              Stocked ({healthyRows.length})
+            </h4>
+          </div>
+          <DataTable
+            data={healthyRows}
+            columns={viewColumns}
+            cell={inventoryCell}
+            onrowclick={showMovements}
+            sortable
+            paginated
+            pageSize={pageSize}
+          />
+        </div>
+      {:else}
+        <!-- Table with clickable rows -->
 
         <DataTable
-          data={filteredProducts}
-          columns={[
-            { header: "Product Name", accessor: "name", sortable: true },
-            { header: "Location", accessor: "locationName", sortable: true },
-            { header: "Category", accessor: "category", sortable: true },
-            { header: "SKU", accessor: "sku", sortable: true },
-            { header: "Stock", accessor: "quantity", sortable: true },
-            { header: "Price", accessor: "sellingPrice", sortable: true },
-            { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
-            { header: "Actions" },
-          ]}
+          data={viewRows}
+          columns={viewColumns}
           cell={inventoryCell}
-          onrowclick={showMovements}
+          onrowclick={viewMode === "locations" ? undefined : showMovements}
           sortable
           paginated
           pageSize={pageSize}
