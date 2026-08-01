@@ -5,13 +5,11 @@
   import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
   import FluidLayout from "$lib/components/FluidLayout.svelte";
   import { page } from "$app/stores";
-  import { pb } from "$lib/pb";
+  import { getIsAuth } from "$lib/authStore.svelte";
 
   let { children } = $props();
-
-  const isAuth = $derived(pb.authStore.isValid);
   const currentPath = $derived($page.url.pathname);
-  const showNav = $derived(isAuth && currentPath !== "/");
+  const showNav = $derived(getIsAuth() && currentPath !== "/");
   const contentMaxWidth = $derived(
     currentPath.startsWith("/billing") ? "full" : "7xl",
   );
