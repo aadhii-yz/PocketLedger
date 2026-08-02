@@ -60,3 +60,17 @@ Billing and stock deduction happen in a single atomic transaction. If the bill s
 
 - [Printing issues →](/PocketLedger/troubleshooting/printing/)
 - [Connection / network issues →](/PocketLedger/troubleshooting/connection/)
+
+### Windows: desktop clicks blocked after minimizing the app
+
+A known `flutter_inappwebview` bug: after minimizing the companion app, a stale
+WebView2 surface can keep intercepting mouse clicks over the desktop area where
+the window was. Fixed by a vendored plugin patch (upstream PR #2790) — rebuild
+the Windows companion app from a build after this fix was merged; no user
+action needed.
+
+### Windows: touchpad scrolling doesn't work in the app (mouse does)
+
+Also a known `flutter_inappwebview` bug — touchpad pan deltas were truncated to
+zero before reaching WebView2. Fixed by a vendored plugin patch (upstream PR
+#2786); rebuild the Windows companion app to pick it up.

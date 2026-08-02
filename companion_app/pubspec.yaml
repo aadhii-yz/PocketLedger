@@ -24,6 +24,14 @@ dependencies:
   open_filex: ^4.4.0
   path_provider: ^2.1.0
 
+# Vendored copy of flutter_inappwebview_windows (0.7.0-beta.3) with local patches:
+#  - minimize/restore platform-view geometry sync (upstream PR #2790)
+#  - touchpad scroll fix via simulated touch + fractional wheel accumulation (upstream PR #2786)
+# See third_party/README.md for details and sync instructions.
+dependency_overrides:
+  flutter_inappwebview_windows:
+    path: third_party/flutter_inappwebview_windows
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
