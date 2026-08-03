@@ -22,25 +22,37 @@ The main inventory page shows all products with their current quantities at ever
 
 Use the **Location filter** to view stock at a specific warehouse or shop.
 
-## Adjusting stock
+## Adding stock in batches (vendor purchases)
 
-Click **Adjust** on any stock row or use **Stock → Adjust** in the sidebar.
+Click **Add Stock** on the inventory page to open the batch popup — record a whole vendor delivery in one go, instead of one product at a time.
+
+| Field | Notes |
+|---|---|
+| Stock Bill No. | Auto-filled: `PUR-YYYY-MM-DD-NNN` with no vendor, or `Vendor Name - YYYY-MM-DD` when a vendor is selected (a `-2`, `-3`… suffix is added for repeat deliveries from the same vendor on the same day). Type over it to use your own bill number — the auto-fill stops after a manual edit. |
+| Vendor | Pick an existing vendor, or add one inline (name + phone). Manage/rename/delete vendors from the same popup. |
+| Location | Which warehouse or shop receives the stock |
+| Products | One row per product — search by name/SKU or scan a barcode, then enter the quantity. Add as many rows as needed. |
+| Note | Optional note for the whole batch (visible in the batch detail) |
+
+**Save Batch** writes one `stock_batches` header plus a `purchase` movement for every line, atomically — either the whole batch lands or nothing does. The batch shows up in the **Batches** view (inventory page), where you can click any batch to see its products and quantities. `sale` and `transfer_in/out` movements are written automatically by the billing and transfer handlers.
+
+## Adjusting stock (single product)
+
+Click **Adjust** on any stock row to open the adjust popup — used for corrections (shrinkage, damage, count discrepancy) or one-off purchases.
 
 | Field | Notes |
 |---|---|
 | Product | Pre-filled if coming from a row action |
 | Location | Which warehouse or shop |
 | Type | `purchase` · `adjustment` |
-| Quantity | Positive number; direction determined by type |
+| Quantity | Positive to add, negative to remove |
 | Notes | Optional reason (visible in stock movements log) |
 
 Every adjustment writes a `stock_movements` record atomically. The adjust endpoint (`POST /api/custom/stock/adjust`) is the only way to change stock quantities — direct PATCH on the stock collection is blocked for `stock_entry` by the collection access rules.
 
 **Movement types:**
-- `purchase` — stock received from a supplier
+- `purchase` — stock received from a supplier (batch purchases are grouped under the batch label)
 - `adjustment` — manual correction (shrinkage, damage, count discrepancy)
-
-`sale` and `transfer_in/out` movements are written automatically by the billing and transfer handlers.
 
 ## Products
 

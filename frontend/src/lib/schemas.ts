@@ -145,6 +145,28 @@ export const SystemLogSchema = z.object({
   created: z.string().optional(),
 });
 
+export const VendorSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  phone: z.string().optional(),
+  address: z.string().optional(),
+  note: z.string().optional(),
+  created: z.string().optional(),
+});
+
+export const StockBatchSchema = z.object({
+  id: z.string(),
+  batch_number: z.string(),
+  vendor: z.string().optional(),
+  vendor_name: z.string().optional(),
+  location: z.string().optional(),
+  location_name: z.string().optional(),
+  note: z.string().optional(),
+  item_count: z.number(),
+  total_quantity: z.number(),
+  created: z.string().optional(),
+});
+
 // ── Inferred Types ────────────────────────────────────────────────────────────
 
 export type UserRole         = z.infer<typeof UserRoleSchema>;
@@ -161,6 +183,8 @@ export type BillItem         = z.infer<typeof BillItemSchema>;
 export type Bill             = z.infer<typeof BillSchema>;
 export type PrintSettings    = z.infer<typeof PrintSettingsSchema>;
 export type SystemLog        = z.infer<typeof SystemLogSchema>;
+export type Vendor           = z.infer<typeof VendorSchema>;
+export type StockBatch       = z.infer<typeof StockBatchSchema>;
 export type TransferStatus   = z.infer<typeof TransferStatusSchema>;
 export type PaymentMethod    = z.infer<typeof PaymentMethodSchema>;
 export type Unit             = z.infer<typeof UnitSchema>;
@@ -218,6 +242,26 @@ export const TransferFormSchema = z.object({
   d => d.from_location !== d.to_location,
   { message: 'Source and destination must be different', path: ['to_location'] },
 );
+
+export const VendorFormSchema = z.object({
+  name: z.string().min(1, 'Vendor name is required'),
+  phone: z.string().optional(),
+  address: z.string().optional(),
+  note: z.string().optional(),
+});
+
+export const StockBatchItemFormSchema = z.object({
+  product_id: z.string().min(1, 'Select a product for each item'),
+  quantity: z.coerce.number().positive('Quantity must be greater than 0'),
+});
+
+export const StockBatchFormSchema = z.object({
+  location_id: z.string().min(1, 'Location is required'),
+  vendor_id: z.string().optional(),
+  batch_number: z.string().optional(),
+  note: z.string().optional(),
+  items: z.array(StockBatchItemFormSchema).min(1, 'At least one item is required'),
+});
 
 // ── Utility ───────────────────────────────────────────────────────────────────
 

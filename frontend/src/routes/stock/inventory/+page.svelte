@@ -7,9 +7,7 @@
   import LoadingSpinner from "$lib/components/LoadingSpinner.svelte";
   import {
     Package,
-    ShoppingBag,
     Plus,
-    TrendingUp,
     AlertTriangle,
     DollarSign,
     Search,
@@ -25,11 +23,19 @@
   import type { Icon } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
-  import { type Location } from "$lib/schemas";
+  import {
+    type Location,
+    type Vendor,
+    type StockBatch,
+    StockBatchFormSchema,
+    StockAdjustFormSchema,
+    VendorFormSchema,
+    firstError,
+  } from "$lib/schemas";
   import { onMount } from "svelte";
-  import { slide, fade } from "svelte/transition";
+  import { slide } from "svelte/transition";
 
-  import { ArrowLeftRight, Store, Warehouse, Receipt } from "lucide-svelte";
+  import { Store, Receipt, Truck, Trash2 } from "lucide-svelte";
 
   interface StockProduct {
     id: string;
@@ -45,12 +51,28 @@
     lowStockThreshold: number;
   }
 
-  interface StockEntry {
-    productId: string;
-    productName: string;
-    quantity: number;
+  interface BatchLineItem {
+    product_id: string;
+    product_name: string;
+    quantity: string;
+  }
+
+  interface BatchDetail {
+    id: string;
+    batch_number: string;
+    vendor_name: string;
+    location_name: string;
     note: string;
-    date: string;
+    item_count: number;
+    total_quantity: number;
+    created: string;
+    items: {
+      product_id: string;
+      product_name: string;
+      sku: string;
+      quantity: number;
+      created: string;
+    }[];
   }
 
   interface MovementRow {
@@ -88,18 +110,18 @@
   // ── State ──────────────────────────────────────────────────────────────────
   let products = $state<StockProduct[]>([]);
   let loading = $state(true);
-  let stockEntries = $state<StockEntry[]>([]);
-  let showAddForm = $state(false);
   let searchQuery = $state("");
   let searchInputEl = $state<HTMLInputElement | null>(null);
-  let productSearch = $state("");
-  let productSearchInputEl = $state<HTMLInputElement | null>(null);
-  let showProductDropdown = $state(false);
   let saving = $state(false);
   let errorMsg = $state("");
 
+  // Vendors + purchase batches
+  let vendors = $state<Vendor[]>([]);
+  let batches = $state<StockBatch[]>([]);
+  let nextBatchNumber = $state(""); // server-provided auto PUR-… label
+
   // ── View mode ──────────────────────────────────────────────────────────────
-  type ViewMode = "normal" | "products" | "locations" | "reorder";
+  type ViewMode = "normal" | "products" | "locations" | "reorder" | "batches";
   let viewMode = $state<ViewMode>("normal");
 
   const viewOptions: { value: ViewMode; label: string; icon: ComponentType<Icon> }[] = [
@@ -107,6 +129,7 @@
     { value: "products", label: "By Product", icon: Package },
     { value: "locations", label: "By Location", icon: Store },
     { value: "reorder", label: "Reorder", icon: AlertTriangle },
+    { value: "batches", label: "Batches", icon: Receipt },
   ];
 
   // ── Reorder threshold editing ───────────────────────────────────────────────
@@ -126,33 +149,92 @@
   let movementsLoading = $state(false);
   let movementsError = $state("");
 
-  let formData = $state({
+  // ── Batch input modal ───────────────────────────────────────────────────────
+  let showBatchModal = $state(false);
+  let batchSaving = $state(false);
+  let batchError = $state("");
+  let batchForm = $state({
+    location_id: "",
+    vendor_id: "",
+    batch_number: "",
+    note: "",
+    items: [] as BatchLineItem[],
+  });
+  let batchNumberAuto = $state(true); // false once the user edits the label manually
+  let batchRowSearch = $state({ index: 0, query: "", open: false });
+  let batchRowSearchInputEl = $state<HTMLInputElement | null>(null);
+
+  // Inline vendor management inside the batch modal
+  let showVendorForm = $state(false);
+  let vendorForm = $state({ name: "", phone: "" });
+  let vendorSaving = $state(false);
+  let vendorError = $state("");
+  let showVendorManage = $state(false);
+  let vendorManage = $state<{ id: string; name: string; phone: string } | null>(null);
+  let vendorManageSaving = $state(false);
+  let vendorManageError = $state("");
+
+  // ── Single-product adjust popup (corrections) ───────────────────────────────
+  let showAdjustModal = $state(false);
+  let adjustSaving = $state(false);
+  let adjustForm = $state({
     productId: "",
+    productName: "",
     locationId: "",
     quantity: "",
-    note: "",
     type: "purchase",
-    lowStockThreshold: "",
+    note: "",
   });
+
+  // ── Batch detail modal ──────────────────────────────────────────────────────
+  let showBatchDetail = $state(false);
+  let batchDetail = $state<BatchDetail | null>(null);
+  let batchDetailLoading = $state(false);
+  let batchDetailError = $state("");
 
   // ── Data Loading ───────────────────────────────────────────────────────────
   async function loadData() {
     try {
       loading = true;
-      const [productRecords, stockRecords, locationRecords] = await Promise.all(
-        [
-          pb
-            .collection("products")
-            .getFullList({ expand: "category", sort: "name" }),
-          pb.collection("stock").getFullList({ expand: "product,product.category,location" }),
-          pb.collection("locations").getFullList({ sort: "name" }),
-        ],
-      );
+      const [productRecords, stockRecords, locationRecords, vendorRecords, batchRecords] =
+        await Promise.all(
+          [
+            pb
+              .collection("products")
+              .getFullList({ expand: "category", sort: "name" }),
+            pb.collection("stock").getFullList({ expand: "product,product.category,location" }),
+            pb.collection("locations").getFullList({ sort: "name" }),
+            pb.collection("vendors").getFullList({ sort: "name" }),
+            customFetch("/stock/batches"),
+          ],
+        );
 
       locations = locationRecords.map((l: any) => ({
         id: l.id,
         name: l.name,
         type: l.type,
+      }));
+
+      vendors = vendorRecords.map((v: any) => ({
+        id: v.id,
+        name: v.name,
+        phone: v.phone || "",
+        address: v.address || "",
+        note: v.note || "",
+        created: v.created || "",
+      }));
+
+      batches = (batchRecords || []).map((b: any) => ({
+        id: b.id,
+        batch_number: b.batch_number || "",
+        vendor: b.vendor || "",
+        vendor_name: b.vendor_name || "",
+        location: b.location || "",
+        location_name: b.location_name || "",
+        note: b.note || "",
+        item_count: b.item_count || 0,
+        total_quantity: b.total_quantity || 0,
+        created: b.created || "",
       }));
 
       const locationMap = new Map(locations.map((l) => [l.id, l.name]));
@@ -236,93 +318,287 @@
     movements = [];
   }
 
-  // ── Form Helpers ───────────────────────────────────────────────────────────
-  function closeForm() {
-    formData = {
-      productId: "",
-      locationId: "",
-      quantity: "",
+  // ── Batch input modal ───────────────────────────────────────────────────────
+  function todayLabel() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  // Auto-fill the batch label: "{Vendor} - {date}" when a vendor is selected,
+  // else the next server-side PUR-{date}-{NNN} number. Manual edits stop
+  // auto-fill (same pattern as SKU auto-generation in the products page).
+  function syncBatchNumber() {
+    if (!batchNumberAuto) return;
+    const vendor = vendors.find((v) => v.id === batchForm.vendor_id);
+    if (vendor) {
+      batchForm.batch_number = `${vendor.name} - ${todayLabel()}`;
+    } else if (nextBatchNumber) {
+      batchForm.batch_number = nextBatchNumber;
+    } else {
+      batchForm.batch_number = "";
+    }
+  }
+
+  async function openBatchModal() {
+    batchError = "";
+    vendorError = "";
+    vendorManageError = "";
+    batchForm = {
+      location_id: locations[0]?.id || "",
+      vendor_id: "",
+      batch_number: "",
       note: "",
-      type: "purchase",
-      lowStockThreshold: "",
+      items: [{ product_id: "", product_name: "", quantity: "" }],
     };
-    productSearch = "";
-    showProductDropdown = false;
-    showAddForm = false;
+    batchNumberAuto = true;
+    batchRowSearch = { index: 0, query: "", open: false };
+    showVendorForm = false;
+    showVendorManage = false;
+    vendorManage = null;
+    showBatchModal = true;
+    // Preview the next auto number; the server resolves the authoritative label.
+    try {
+      const rec = await customFetch("/stock/batches/next-number");
+      nextBatchNumber = rec?.batch_number || "";
+    } catch {
+      nextBatchNumber = "";
+    }
+    syncBatchNumber();
+  }
+
+  function closeBatchModal() {
+    showBatchModal = false;
+    batchError = "";
+    batchRowSearch = { index: 0, query: "", open: false };
+  }
+
+  function addBatchItem() {
+    batchForm.items = [
+      ...batchForm.items,
+      { product_id: "", product_name: "", quantity: "" },
+    ];
+  }
+
+  function removeBatchItem(index: number) {
+    batchForm.items = batchForm.items.filter((_, i) => i !== index);
+  }
+
+  function focusBatchRow(index: number) {
+    batchRowSearch = { index, query: "", open: false };
+  }
+
+  function selectBatchItem(product: { id: string; name: string; sku: string; barcode: string }) {
+    const items = [...batchForm.items];
+    const row = items[batchRowSearch.index];
+    if (!row) return;
+    items[batchRowSearch.index] = {
+      product_id: product.id,
+      product_name: product.name,
+      quantity: row.quantity || "1",
+    };
+    batchForm.items = items;
+    batchRowSearch = { index: batchRowSearch.index, query: "", open: false };
+  }
+
+  function handleBatchScan(barcode: string) {
+    const exact = uniqueProducts.find(
+      (p) => p.barcode === barcode || p.sku === barcode,
+    );
+    if (!exact) return;
+    selectBatchItem(exact);
+  }
+
+  async function handleBatchSubmit(e?: Event) {
+    e?.preventDefault();
+    const parsed = StockBatchFormSchema.safeParse({
+      location_id: batchForm.location_id,
+      vendor_id: batchForm.vendor_id || undefined,
+      // Auto labels are regenerated server-side; only send a manual override.
+      batch_number: batchNumberAuto
+        ? undefined
+        : batchForm.batch_number.trim() || undefined,
+      note: batchForm.note,
+      items: batchForm.items.map((i) => ({
+        product_id: i.product_id,
+        quantity: i.quantity,
+      })),
+    });
+    if (!parsed.success) {
+      batchError = firstError(parsed.error);
+      return;
+    }
+    batchSaving = true;
+    batchError = "";
+    try {
+      await customFetch("/stock/batches/create", {
+        method: "POST",
+        body: JSON.stringify(parsed.data),
+      });
+      closeBatchModal();
+      await loadData();
+    } catch (e: any) {
+      batchError = e.message || "Failed to create batch";
+    } finally {
+      batchSaving = false;
+    }
+  }
+
+  // ── Inline vendor management (inside the batch modal) ───────────────────────
+  async function saveNewVendor(e: SubmitEvent) {
+    e.preventDefault();
+    const parsed = VendorFormSchema.safeParse({
+      name: vendorForm.name,
+      phone: vendorForm.phone,
+    });
+    if (!parsed.success) {
+      vendorError = firstError(parsed.error);
+      return;
+    }
+    vendorSaving = true;
+    vendorError = "";
+    try {
+      const rec = await customFetch("/vendors", {
+        method: "POST",
+        body: JSON.stringify(parsed.data),
+      });
+      vendors = [...vendors, rec as Vendor];
+      batchForm.vendor_id = rec.id;
+      vendorForm = { name: "", phone: "" };
+      showVendorForm = false;
+      syncBatchNumber();
+    } catch (e: any) {
+      vendorError = e.message || "Failed to save vendor";
+    } finally {
+      vendorSaving = false;
+    }
+  }
+
+  async function updateVendor() {
+    if (!vendorManage) return;
+    const parsed = VendorFormSchema.safeParse({
+      name: vendorManage.name,
+      phone: vendorManage.phone,
+    });
+    if (!parsed.success) {
+      vendorManageError = firstError(parsed.error);
+      return;
+    }
+    vendorManageSaving = true;
+    vendorManageError = "";
+    try {
+      const rec = await customFetch(`/vendors/${vendorManage.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(parsed.data),
+      });
+      vendors = vendors.map((v) => (v.id === rec.id ? (rec as Vendor) : v));
+      vendorManage = null;
+      syncBatchNumber();
+    } catch (e: any) {
+      vendorManageError = e.message || "Failed to update vendor";
+    } finally {
+      vendorManageSaving = false;
+    }
+  }
+
+  async function deleteVendor(id: string) {
+    if (!confirm("Delete this vendor? Its purchase batches keep the vendor name."))
+      return;
+    vendorManageError = "";
+    try {
+      await customFetch(`/vendors/${id}`, { method: "DELETE" });
+      vendors = vendors.filter((v) => v.id !== id);
+      if (batchForm.vendor_id === id) {
+        batchForm.vendor_id = "";
+        syncBatchNumber();
+      }
+    } catch (e: any) {
+      vendorManageError = e.message || "Failed to delete vendor";
+    }
+  }
+
+  // ── Single-product adjust popup (corrections) ───────────────────────────────
+  function openAdjustModal(product: StockProduct, e?: Event) {
+    e?.stopPropagation();
+    adjustForm = {
+      productId: product.id,
+      productName: product.name,
+      locationId: product.locationId || locations[0]?.id || "",
+      quantity: "",
+      type: "purchase",
+      note: "",
+    };
+    showAdjustModal = true;
     errorMsg = "";
   }
 
-  async function handleSubmit(e: SubmitEvent) {
+  function closeAdjustModal() {
+    showAdjustModal = false;
+    errorMsg = "";
+  }
+
+  async function handleAdjustSubmit(e: SubmitEvent) {
     e.preventDefault();
-    if (!formData.productId) {
-      errorMsg = "Please select a product.";
+    const parsed = StockAdjustFormSchema.safeParse({
+      productId: adjustForm.productId,
+      quantity: adjustForm.quantity,
+      type: adjustForm.type,
+      note: adjustForm.note,
+    });
+    if (!parsed.success) {
+      errorMsg = firstError(parsed.error);
       return;
     }
-    saving = true;
+    adjustSaving = true;
     errorMsg = "";
     try {
       await customFetch("/stock/adjust", {
         method: "POST",
         body: JSON.stringify({
-          product_id: formData.productId,
-          location_id: formData.locationId,
-          quantity: Number(formData.quantity),
-          type: formData.type,
-          note: formData.note || `${formData.type} entry`,
+          product_id: parsed.data.productId,
+          location_id: adjustForm.locationId,
+          quantity: parsed.data.quantity,
+          type: parsed.data.type,
+          note: parsed.data.note || `${parsed.data.type} entry`,
         }),
       });
-
-      const product = products.find((p) => p.id === formData.productId);
-      const newEntry: StockEntry = {
-        productId: formData.productId,
-        productName: product?.name || "",
-        quantity: Number(formData.quantity),
-        note: formData.note || `${formData.type} entry`,
-        date: new Date().toISOString().split("T")[0],
-      };
-
-      stockEntries = [newEntry, ...stockEntries];
-
-      // Capture before closeForm() clears them.
-      const prevProductId = formData.productId;
-      const prevLocationId = formData.locationId;
-      const thresholdStr = formData.lowStockThreshold;
-
-      closeForm();
-      // Resync from server: the adjust may have created a new (product,
-      // location) stock row, so a local id-only patch can't be trusted.
+      const prevProductId = parsed.data.productId;
+      closeAdjustModal();
       await loadData();
-
-      // ── Save low stock threshold if a value was entered ─────────────────
-      if (thresholdStr !== "" && prevProductId && prevLocationId) {
-        const thresholdVal = Number(thresholdStr);
-        if (thresholdVal >= 0) {
-          const updatedStock = products.find(
-            (p) => p.id === prevProductId && p.locationId === prevLocationId,
-          );
-          if (updatedStock?.stockId) {
-            await customFetch("/stock/threshold", {
-              method: "POST",
-              body: JSON.stringify({
-                stock_id: updatedStock.stockId,
-                low_stock_threshold: thresholdVal,
-              }),
-            });
-          }
-        }
-      }
-
-      // Also refresh movement history if it's showing this product.
       if (selectedMovProduct?.id === prevProductId) {
         const refreshed = products.find((p) => p.id === prevProductId);
         if (refreshed) showMovements(refreshed);
       }
     } catch (e: any) {
       errorMsg = e.message || "Failed to adjust stock";
-      // No error: form is NOT reset — user can correct and retry
+      // Form stays open so the user can correct and retry.
     } finally {
-      saving = false;
+      adjustSaving = false;
     }
+  }
+
+  // ── Batch detail modal ──────────────────────────────────────────────────────
+  async function openBatchDetail(row: any) {
+    if (!row?.id) return;
+    showBatchDetail = true;
+    batchDetail = null;
+    batchDetailError = "";
+    batchDetailLoading = true;
+    try {
+      const rec = await customFetch(`/stock/batches/${row.id}`);
+      batchDetail = rec as BatchDetail;
+    } catch (e: any) {
+      batchDetailError = e.message || "Failed to load batch details";
+    } finally {
+      batchDetailLoading = false;
+    }
+  }
+
+  function closeBatchDetail() {
+    showBatchDetail = false;
+    batchDetail = null;
   }
 
   // ── Derived ────────────────────────────────────────────────────────────────
@@ -345,44 +621,39 @@
     });
   });
 
-  let filteredProductOptions = $derived.by(() => {
-    const q = productSearch.trim().toLowerCase();
+  // Options for the currently-focused batch line item (excludes already-picked
+  // products and the row being edited).
+  let batchFilteredOptions = $derived.by(() => {
+    const q = batchRowSearch.query.trim().toLowerCase();
     if (!q) return [];
+    const selectedIds = new Set(
+      batchForm.items.map((i) => i.product_id).filter(Boolean),
+    );
     return uniqueProducts.filter(
       (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.barcode.toLowerCase().includes(q),
+        !selectedIds.has(p.id) &&
+        (p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
+          p.barcode.toLowerCase().includes(q)),
     );
   });
 
-  function selectProduct(p: {
-    id: string;
-    name: string;
-    sku: string;
-    barcode: string;
-  }) {
-    formData.productId = p.id;
-    productSearch = p.name;
-    showProductDropdown = false;
-  }
-
-  function handleProductSearchKeydown(e: KeyboardEvent) {
+  function handleBatchRowKeydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      showProductDropdown = false;
+      batchRowSearch = { ...batchRowSearch, open: false };
       return;
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const q = productSearch.trim();
+    const q = batchRowSearch.query.trim();
     if (!q) return;
     const exact = uniqueProducts.find((p) => p.barcode === q || p.sku === q);
     if (exact) {
-      selectProduct(exact);
+      selectBatchItem(exact);
       return;
     }
-    if (filteredProductOptions.length === 1)
-      selectProduct(filteredProductOptions[0]);
+    if (batchFilteredOptions.length === 1)
+      selectBatchItem(batchFilteredOptions[0]);
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
@@ -400,11 +671,7 @@
       !loading
     ) {
       e.preventDefault();
-      if (showAddForm && !formData.productId && productSearchInputEl) {
-        productSearch += e.key;
-        showProductDropdown = true;
-        productSearchInputEl.focus();
-      } else if (searchInputEl) {
+      if (searchInputEl) {
         searchQuery += e.key;
         searchInputEl.focus();
       }
@@ -527,12 +794,25 @@
   let needsReorderRows = $derived(filteredProducts.filter(isLowStock));
   let healthyRows = $derived(filteredProducts.filter((p) => !isLowStock(p)));
 
+  let batchesFiltered = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return batches;
+    return batches.filter(
+      (b) =>
+        b.batch_number.toLowerCase().includes(q) ||
+        (b.vendor_name || "").toLowerCase().includes(q) ||
+        (b.location_name || "").toLowerCase().includes(q),
+    );
+  });
+
   let viewRows: any[] = $derived.by(() => {
     switch (viewMode) {
       case "products":
         return productsFiltered;
       case "locations":
         return locationsFiltered;
+      case "batches":
+        return batchesFiltered;
       default:
         return filteredProducts;
     }
@@ -564,6 +844,15 @@
           { header: "Stock Value", accessor: "totalValue", sortable: true },
           { header: "Low Items", accessor: "lowCount", sortable: true },
         ];
+      case "batches":
+        return [
+          { header: "Batch Number", accessor: "batch_number", sortable: true },
+          { header: "Vendor", accessor: "vendor_name", sortable: true },
+          { header: "Location", accessor: "location_name", sortable: true },
+          { header: "Date", accessor: "created", sortable: true },
+          { header: "Items", accessor: "item_count", sortable: true },
+          { header: "Qty", accessor: "total_quantity", sortable: true },
+        ];
       default:
         return [
           { header: "Product Name", accessor: "name", sortable: true },
@@ -586,13 +875,19 @@
         return locationsFiltered;
       case "reorder":
         return [...needsReorderRows, ...healthyRows];
+      case "batches":
+        return batchesFiltered;
       default:
         return filteredProducts;
     }
   });
 
   let baseRowCount = $derived(
-    viewMode === "locations" ? locations.length : products.length,
+    viewMode === "locations"
+      ? locations.length
+      : viewMode === "batches"
+        ? batches.length
+        : products.length,
   );
 
   let emptyText = $derived.by(() => {
@@ -602,28 +897,14 @@
         return "No locations in stock yet.";
       case "reorder":
         return "No stock records found.";
+      case "batches":
+        return "No purchase batches yet. Use Add Stock to record a vendor delivery.";
       default:
         return "No products in stock yet.";
     }
   });
 
   // Pagination handled by DataTable component
-
-  let selectedProduct = $derived(
-    products.find((p) => p.id === formData.productId),
-  );
-
-  function handleBarcodeScan(barcode: string) {
-    const exact = uniqueProducts.find(
-      (p) => p.barcode === barcode || p.sku === barcode,
-    );
-    if (exact) {
-      selectProduct(exact);
-    } else {
-      productSearch = barcode;
-      showProductDropdown = true;
-    }
-  }
 
   // ── Reorder threshold save ─────────────────────────────────────────────────
   async function saveThreshold(stockId: string) {
@@ -645,25 +926,6 @@
     }
   }
 
-  // ── Open add stock form with product pre-filled ───────────────────────────
-  function openStockFormForProduct(product: StockProduct, e?: Event) {
-    e?.stopPropagation();
-    formData.productId = product.id;
-    formData.locationId = product.locationId || locations[0]?.id || "";
-    formData.quantity = "";
-    formData.type = "purchase";
-    formData.note = "";
-    formData.lowStockThreshold = product.lowStockThreshold > 0 ? String(product.lowStockThreshold) : "";
-    productSearch = product.name;
-    showProductDropdown = false;
-    showAddForm = true;
-    errorMsg = "";
-    // Scroll to the form after a tick for the transition
-    setTimeout(() => {
-      document.querySelector(".add-stock-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 100);
-  }
-
   // ── Movement type display ──────────────────────────────────────────────────
   const movementColors: Record<string, string> = {
     purchase: "text-green-600 bg-green-50",
@@ -681,18 +943,7 @@
 </svelte:head>
 
   {#snippet addStockBtn()}
-    <Button
-      icon={showAddForm ? X : Plus}
-      onclick={() => {
-        if (showAddForm) {
-          closeForm();
-        } else {
-          showAddForm = true;
-        }
-      }}
-    >
-      {showAddForm ? "Cancel" : "Add Stock"}
-    </Button>
+    <Button icon={Plus} onclick={openBatchModal}>Add Stock</Button>
   {/snippet}
     <PageHeader
       title="Stock Management"
@@ -739,229 +990,14 @@
         delay={0.2}
       />
       <StatCard
-        title="Stock Entries"
-        value={stockEntries.length}
-        change="This session"
-        icon={TrendingUp}
+        title="Purchase Batches"
+        value={batches.length}
+        change="Vendor deliveries"
+        icon={Receipt}
         trend="neutral"
         delay={0.3}
       />
     </div>
-
-    <!-- Add Stock Form -->
-    {#if showAddForm}
-      <div transition:slide={{ duration: 300 }} class="add-stock-form">
-        <Card class="mb-6 md:mb-8">
-          <h3 class="mb-6 text-lg md:text-xl">Add Stock Entry</h3>
-          <form onsubmit={handleSubmit} class="space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <!-- Product Select -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="productSelect"
-                >
-                  Select Product <span class="text-destructive">*</span>
-                </label>
-                {#if formData.productId}
-                  <div
-                    class="flex items-center gap-2 px-4 py-3 bg-input-background border border-border rounded-lg"
-                  >
-                    <span class="flex-1 text-sm font-medium truncate"
-                      >{productSearch}</span
-                    >
-                    <button
-                      type="button"
-                      onclick={() => {
-                        formData.productId = "";
-                        productSearch = "";
-                        setTimeout(() => productSearchInputEl?.focus(), 50);
-                      }}
-                      class="text-muted-foreground hover:text-foreground transition-colors shrink-0"
-                      aria-label="Clear product"
-                    >
-                      <X class="w-4 h-4" />
-                    </button>
-                  </div>
-                {:else}
-                  <div class="flex gap-2 items-center">
-                    <div class="relative flex-1">
-                      <Search
-                        class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
-                      />
-                      <input
-                        id="productSelect"
-                        type="text"
-                        bind:value={productSearch}
-                        bind:this={productSearchInputEl}
-                        onkeydown={handleProductSearchKeydown}
-                        oninput={() => (showProductDropdown = true)}
-                        onfocus={() => {
-                          if (productSearch.trim()) showProductDropdown = true;
-                        }}
-                        onblur={() =>
-                          setTimeout(() => (showProductDropdown = false), 150)}
-                        placeholder="Search by name, SKU or scan barcode…"
-                        class="w-full pl-9 pr-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
-                      />
-                      {#if showProductDropdown && filteredProductOptions.length > 0}
-                        <div
-                          class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
-                        >
-                          {#each filteredProductOptions.slice(0, 20) as p (p.id)}
-                            <button
-                              type="button"
-                              onmousedown={() => selectProduct(p)}
-                              class="w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors border-b border-border last:border-0"
-                            >
-                              <span class="font-medium">{p.name}</span>
-                              <span class="text-xs text-muted-foreground ml-2"
-                                >{p.sku}{p.sku && p.barcode
-                                  ? " • "
-                                  : ""}{p.barcode}</span
-                              >
-                            </button>
-                          {/each}
-                        </div>
-                      {/if}
-                    </div>
-                    <BarcodeScanner
-                      onScan={handleBarcodeScan}
-                      class="p-3 bg-muted border border-border rounded-lg hover:bg-primary/10 hover:border-primary transition-colors"
-                    />
-                  </div>
-                {/if}
-              </div>
-
-              <!-- Location Select -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="locationSelect"
-                >
-                  Location <span class="text-destructive">*</span>
-                </label>
-                <select
-                  id="locationSelect"
-                  bind:value={formData.locationId}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  required
-                >
-                  <option value="">Choose a location</option>
-                  {#each locations as loc}
-                    <option value={loc.id}>{loc.name} ({loc.type})</option>
-                  {/each}
-                </select>
-              </div>
-
-              <!-- Type Select -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="typeSelect"
-                >
-                  Type <span class="text-destructive">*</span>
-                </label>
-                <select
-                  id="typeSelect"
-                  bind:value={formData.type}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  required
-                >
-                  <option value="purchase">Purchase</option>
-                  <option value="adjustment">Adjustment</option>
-                </select>
-              </div>
-
-              <!-- Quantity -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="qtyInput"
-                >
-                  Quantity <span class="text-destructive">*</span>
-                </label>
-                <input
-                  id="qtyInput"
-                  type="number"
-                  bind:value={formData.quantity}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="Positive to add, negative to remove"
-                  required
-                />
-              </div>
-
-              <!-- Low Stock Threshold -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="thresholdInput"
-                >
-                  Low Stock Alert
-                </label>
-                <input
-                  id="thresholdInput"
-                  type="number"
-                  min="0"
-                  bind:value={formData.lowStockThreshold}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="0"
-                />
-              </div>
-
-              <!-- Note -->
-              <div class="relative w-full mb-6">
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="noteInput">Note</label
-                >
-                <input
-                  id="noteInput"
-                  type="text"
-                  bind:value={formData.note}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="Optional note"
-                />
-              </div>
-            </div>
-
-            <!-- Stock Entry Summary Preview -->
-            {#if selectedProduct && formData.quantity}
-              <div transition:slide={{ duration: 200 }}>
-                <Card class="bg-blue-50 border-blue-200">
-                  <div class="flex items-center justify-between">
-                    <div>
-                      <p class="text-sm text-blue-700 mb-1">
-                        Stock Entry Summary
-                      </p>
-                      <p class="font-medium">{selectedProduct.name}</p>
-                      <p class="text-sm text-blue-600">
-                        Current stock: {selectedProduct.quantity} units
-                      </p>
-                    </div>
-                    <div class="text-right">
-                      <p class="text-sm text-blue-700">After Adjustment</p>
-                      <p class="text-2xl font-medium text-blue-900">
-                        {selectedProduct.quantity + Number(formData.quantity)} units
-                      </p>
-                    </div>
-                  </div>
-                </Card>
-              </div>
-            {/if}
-
-            <div class="flex gap-3">
-              <Button type="submit" disabled={saving}
-                >{saving ? "Saving…" : "Add Stock Entry"}</Button
-              >
-              <Button type="button" variant="outline" onclick={closeForm}
-                >Cancel</Button
-              >
-            </div>
-          </form>
-        </Card>
-      </div>
-    {/if}
 
       {#snippet inventoryCell(row: any, column: any)}
         {#if viewMode === "products"}
@@ -1015,7 +1051,7 @@
           {:else if column.header === "Actions"}
             <div class="flex gap-1">
               <button
-                onclick={(e) => openStockFormForProduct(row, e)}
+                onclick={(e) => openAdjustModal(row, e)}
                 class="p-2 hover:bg-primary/10 rounded transition-colors"
                 title="Adjust stock"
               >
@@ -1040,6 +1076,22 @@
             {/if}
           {:else}
             {row[column.accessor]}
+          {/if}
+        {:else if viewMode === "batches"}
+          {#if column.header === "Date"}
+            <span class="text-xs text-muted-foreground whitespace-nowrap">
+              {new Date(row.created).toLocaleString("en-GB", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </span>
+          {:else if column.header === "Vendor"}
+            <span>{row.vendor_name || "—"}</span>
+          {:else}
+            {row[column.accessor] ?? "—"}
           {/if}
         {:else if column.header === "Location"}
           <span class="px-2 py-1 bg-blue-50 text-blue-700 rounded text-sm">{row.locationName}</span>
@@ -1067,7 +1119,7 @@
         {:else if column.header === "Actions"}
           <div class="flex gap-1">
             <button
-              onclick={(e) => openStockFormForProduct(row, e)}
+              onclick={(e) => openAdjustModal(row, e)}
               class="p-2 hover:bg-primary/10 rounded transition-colors"
               title="Adjust stock"
             >
@@ -1242,7 +1294,13 @@
           data={viewRows}
           columns={viewColumns}
           cell={inventoryCell}
-          onrowclick={viewMode === "locations" ? undefined : showMovements}
+          onrowclick={
+            viewMode === "locations"
+              ? undefined
+              : viewMode === "batches"
+                ? openBatchDetail
+                : showMovements
+          }
           sortable
           paginated
           pageSize={pageSize}
@@ -1322,6 +1380,645 @@
             />
           {/if}
         </Card>
+      </div>
+    {/if}
+
+    <!-- ═══ Batch Input Modal ═══════════════════════════════════════════════ -->
+    {#if showBatchModal}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeBatchModal}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <!-- Header -->
+          <div
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-10"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">Add Stock Batch</h3>
+              <p class="text-sm text-muted-foreground">
+                One purchase, many products — all quantities land together.
+              </p>
+            </div>
+            <button
+              onclick={closeBatchModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="p-5 space-y-4">
+            {#if batchError}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {batchError}
+              </div>
+            {/if}
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <!-- Batch label (auto-generated unless edited) -->
+              <div class="md:col-span-2">
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="batchNumberInput"
+                  >Stock Bill No.</label
+                >
+                <div class="relative">
+                  <input
+                    id="batchNumberInput"
+                    type="text"
+                    bind:value={batchForm.batch_number}
+                    oninput={() => (batchNumberAuto = false)}
+                    placeholder={
+                      batchForm.vendor_id
+                        ? `${vendors.find((v) => v.id === batchForm.vendor_id)?.name || "Vendor"} - ${todayLabel()}`
+                        : `PUR-${todayLabel()}-001`
+                    }
+                    class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm font-mono"
+                  />
+                  {#if batchNumberAuto}
+                    <span
+                      class="absolute right-3 top-1/2 -translate-y-1/2 text-xs bg-muted px-2 py-0.5 rounded-full"
+                    >auto</span
+                    >
+                  {/if}
+                </div>
+                <p class="mt-1 text-xs text-muted-foreground">
+                  Auto-fills with {batchForm.vendor_id
+                    ? "vendor + today's date"
+                    : "PUR-{date}-{sequence}"}. Type over it to use your own bill number.
+                </p>
+              </div>
+
+              <!-- Vendor -->
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="vendorSelect"
+                  >Vendor</label
+                >
+                <div class="flex gap-2">
+                  <div class="relative flex-1">
+                    <Truck
+                      class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+                    />
+                    <select
+                      id="vendorSelect"
+                      bind:value={batchForm.vendor_id}
+                      onchange={syncBatchNumber}
+                      class="w-full pl-9 pr-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                    >
+                      <option value="">No vendor (auto number)</option>
+                      {#each vendors as v}
+                        <option value={v.id}>{v.name}</option>
+                      {/each}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => (showVendorForm = !showVendorForm)}
+                    class="px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors shrink-0"
+                    title="Add vendor"
+                  >
+                    <Plus class="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (showVendorManage = !showVendorManage)}
+                    class="px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors shrink-0"
+                    title="Manage vendors"
+                  >
+                    <Truck class="w-4 h-4" />
+                  </button>
+                </div>
+
+                {#if showVendorForm}
+                  <form
+                    onsubmit={saveNewVendor}
+                    class="mt-2 p-3 border border-border rounded-lg space-y-2 bg-muted/30"
+                  >
+                    {#if vendorError}
+                      <p class="text-xs text-destructive">{vendorError}</p>
+                    {/if}
+                    <input
+                      type="text"
+                      bind:value={vendorForm.name}
+                      placeholder="Vendor name"
+                      class="w-full px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                    />
+                    <input
+                      type="text"
+                      bind:value={vendorForm.phone}
+                      placeholder="Phone (optional)"
+                      class="w-full px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                    />
+                    <div class="flex gap-2">
+                      <Button type="submit" disabled={vendorSaving}>
+                        {vendorSaving ? "Saving…" : "Add Vendor"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onclick={() => (showVendorForm = false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                {/if}
+
+                {#if showVendorManage}
+                  <div
+                    class="mt-2 p-3 border border-border rounded-lg space-y-2 bg-muted/30 max-h-48 overflow-y-auto"
+                  >
+                    {#if vendorManageError}
+                      <p class="text-xs text-destructive">{vendorManageError}</p>
+                    {/if}
+                    {#each vendors as v}
+                      <div class="flex items-center gap-2">
+                        {#if vendorManage?.id === v.id}
+                          <input
+                            type="text"
+                            bind:value={vendorManage.name}
+                            class="flex-1 min-w-0 px-2 py-1 text-sm bg-input-background border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+                          />
+                          <input
+                            type="text"
+                            bind:value={vendorManage.phone}
+                            placeholder="Phone"
+                            class="w-28 px-2 py-1 text-sm bg-input-background border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+                          />
+                          <button
+                            type="button"
+                            onclick={updateVendor}
+                            disabled={vendorManageSaving}
+                            class="p-1.5 text-green-600 hover:bg-green-50 rounded transition-colors"
+                            aria-label="Save vendor"
+                          >
+                            <Check class="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onclick={() => (vendorManage = null)}
+                            class="p-1.5 text-muted-foreground hover:bg-muted rounded transition-colors"
+                            aria-label="Cancel"
+                          >
+                            <X class="w-4 h-4" />
+                          </button>
+                        {:else}
+                          <span class="flex-1 min-w-0 text-sm truncate">
+                            {v.name}
+                          </span>
+                          <span class="text-xs text-muted-foreground">
+                            {v.phone || ""}
+                          </span>
+                          <button
+                            type="button"
+                            onclick={() =>
+                              (vendorManage = {
+                                id: v.id,
+                                name: v.name,
+                                phone: v.phone || "",
+                              })}
+                            class="p-1.5 text-primary hover:bg-primary/10 rounded transition-colors"
+                            aria-label="Edit vendor"
+                          >
+                            <Edit class="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onclick={() => deleteVendor(v.id)}
+                            class="p-1.5 text-destructive hover:bg-destructive/10 rounded transition-colors"
+                            aria-label="Delete vendor"
+                          >
+                            <Trash2 class="w-3.5 h-3.5" />
+                          </button>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+
+              <!-- Location -->
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="batchLocationSelect"
+                  >Location <span class="text-destructive">*</span></label
+                >
+                <select
+                  id="batchLocationSelect"
+                  bind:value={batchForm.location_id}
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                >
+                  <option value="">Choose a location</option>
+                  {#each locations as loc}
+                    <option value={loc.id}>{loc.name} ({loc.type})</option>
+                  {/each}
+                </select>
+              </div>
+
+              <!-- Note -->
+              <div class="md:col-span-2">
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="batchNoteInput"
+                  >Note</label
+                >
+                <input
+                  id="batchNoteInput"
+                  type="text"
+                  bind:value={batchForm.note}
+                  placeholder="Optional note, e.g. Diwali stock"
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                />
+              </div>
+            </div>
+
+            <!-- Line items -->
+            <div class="border border-border rounded-lg overflow-hidden">
+              <div
+                class="px-4 py-2.5 bg-muted/50 border-b border-border text-sm font-medium flex items-center justify-between"
+              >
+                <span>Products</span>
+                <span class="text-xs text-muted-foreground font-normal">
+                  {batchForm.items.length} item{batchForm.items.length === 1
+                    ? ""
+                    : "s"} · {
+                    batchForm.items
+                      .map((i) => Number(i.quantity) || 0)
+                      .reduce((a, b) => a + b, 0)
+                  } total
+                </span>
+              </div>
+
+              <div class="divide-y divide-border">
+                {#each batchForm.items as item, i (i)}
+                  <div class="flex items-center gap-2 px-4 py-2.5">
+                    <div class="relative flex-1 min-w-0">
+                      {#if item.product_id}
+                        <div
+                          class="flex items-center gap-2 px-3 py-2 bg-input-background border border-border rounded-lg"
+                        >
+                          <span class="flex-1 text-sm font-medium truncate"
+                            >{item.product_name}</span
+                          >
+                          <button
+                            type="button"
+                            onclick={() => {
+                              const items = [...batchForm.items];
+                              items[i] = {
+                                product_id: "",
+                                product_name: "",
+                                quantity: "",
+                              };
+                              batchForm.items = items;
+                              batchRowSearch = { index: i, query: "", open: false };
+                            }}
+                            class="text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                            aria-label="Clear product"
+                          >
+                            <X class="w-4 h-4" />
+                          </button>
+                        </div>
+                      {:else}
+                        <div class="relative">
+                          <Search
+                            class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+                          />
+                          <input
+                            type="text"
+                            bind:value={batchRowSearch.query}
+                            bind:this={batchRowSearchInputEl}
+                            onfocus={() => focusBatchRow(i)}
+                            oninput={() =>
+                              (batchRowSearch = {
+                                ...batchRowSearch,
+                                open: true,
+                              })}
+                            onkeydown={handleBatchRowKeydown}
+                            onblur={() =>
+                              setTimeout(
+                                () =>
+                                  (batchRowSearch = {
+                                    ...batchRowSearch,
+                                    open: false,
+                                  }),
+                                150,
+                              )}
+                            placeholder="Search name, SKU or scan barcode…"
+                            class="w-full pl-9 pr-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                          />
+                          {#if batchRowSearch.index === i && batchRowSearch.open && batchFilteredOptions.length > 0}
+                            <div
+                              class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
+                            >
+                              {#each batchFilteredOptions.slice(0, 20) as p (p.id)}
+                                <button
+                                  type="button"
+                                  onmousedown={() => selectBatchItem(p)}
+                                  class="w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors border-b border-border last:border-0"
+                                >
+                                  <span class="font-medium">{p.name}</span>
+                                  <span class="text-xs text-muted-foreground ml-2"
+                                    >{p.sku}{p.sku && p.barcode
+                                      ? " • "
+                                      : ""}{p.barcode}</span
+                                  >
+                                </button>
+                              {/each}
+                            </div>
+                          {/if}
+                        </div>
+                      {/if}
+                    </div>
+
+                    <input
+                      type="number"
+                      min="1"
+                      bind:value={item.quantity}
+                      placeholder="Qty"
+                      class="w-24 px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-right"
+                    />
+
+                    <button
+                      type="button"
+                      onclick={() => removeBatchItem(i)}
+                      disabled={batchForm.items.length === 1}
+                      class="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded transition-colors disabled:opacity-30 shrink-0"
+                      aria-label="Remove item"
+                    >
+                      <Trash2 class="w-4 h-4" />
+                    </button>
+                  </div>
+                {/each}
+              </div>
+
+              <div
+                class="px-4 py-2.5 border-t border-border flex items-center justify-between bg-muted/30"
+              >
+                <Button type="button" variant="outline" onclick={addBatchItem}>
+                  <Plus class="w-4 h-4" />
+                  Add item
+                </Button>
+                <BarcodeScanner
+                  onScan={handleBatchScan}
+                  class="p-2 bg-muted border border-border rounded-lg hover:bg-primary/10 hover:border-primary transition-colors"
+                />
+              </div>
+            </div>
+
+            <div class="flex gap-3 pt-1">
+              <Button type="button" onclick={handleBatchSubmit} disabled={batchSaving}>
+                {batchSaving ? "Saving…" : "Save Batch"}
+              </Button>
+              <Button type="button" variant="outline" onclick={closeBatchModal}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    {/if}
+
+    <!-- ═══ Single-Product Adjust Modal ══════════════════════════════════════ -->
+    {#if showAdjustModal}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeAdjustModal}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-md bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="flex items-center justify-between px-5 py-4 border-b border-border"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">Adjust Stock</h3>
+              <p class="text-sm text-muted-foreground truncate max-w-72">
+                {adjustForm.productName}
+              </p>
+            </div>
+            <button
+              onclick={closeAdjustModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onsubmit={handleAdjustSubmit} class="p-5 space-y-4">
+            {#if errorMsg}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            {/if}
+
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="adjustLocationSelect"
+                >Location <span class="text-destructive">*</span></label
+              >
+              <select
+                id="adjustLocationSelect"
+                bind:value={adjustForm.locationId}
+                class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+              >
+                {#each locations as loc}
+                  <option value={loc.id}>{loc.name} ({loc.type})</option>
+                {/each}
+              </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="adjustTypeSelect"
+                  >Type <span class="text-destructive">*</span></label
+                >
+                <select
+                  id="adjustTypeSelect"
+                  bind:value={adjustForm.type}
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                >
+                  <option value="purchase">Purchase</option>
+                  <option value="adjustment">Adjustment</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="adjustQtyInput"
+                  >Quantity <span class="text-destructive">*</span></label
+                >
+                <input
+                  id="adjustQtyInput"
+                  type="number"
+                  bind:value={adjustForm.quantity}
+                  placeholder="Positive / negative"
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="adjustNoteInput"
+                >Note</label
+              >
+              <input
+                id="adjustNoteInput"
+                type="text"
+                bind:value={adjustForm.note}
+                placeholder="Optional note"
+                class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+              />
+            </div>
+
+            <div class="flex gap-3 pt-1">
+              <Button type="submit" disabled={adjustSaving}>
+                {adjustSaving ? "Saving…" : "Save Adjustment"}
+              </Button>
+              <Button type="button" variant="outline" onclick={closeAdjustModal}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    {/if}
+
+    <!-- ═══ Batch Detail Modal ═══════════════════════════════════════════════ -->
+    {#if showBatchDetail}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeBatchDetail}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-10"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">
+                {batchDetail?.batch_number || "Batch"}
+              </h3>
+              <p class="text-sm text-muted-foreground">
+                {batchDetail?.vendor_name || "No vendor"}
+                {batchDetail?.location_name
+                  ? ` · ${batchDetail.location_name}`
+                  : ""}
+              </p>
+            </div>
+            <button
+              onclick={closeBatchDetail}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="p-5">
+            {#if batchDetailLoading}
+              <LoadingSpinner />
+            {:else if batchDetailError}
+              <div class="text-center py-8 text-destructive">
+                <AlertCircle class="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p class="text-sm">{batchDetailError}</p>
+              </div>
+            {:else if batchDetail}
+              <div
+                class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground mb-4"
+              >
+                <span>
+                  Date:
+                  <span class="text-foreground font-medium">
+                    {new Date(batchDetail.created).toLocaleString("en-GB", {
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </span>
+                <span>
+                  Items:
+                  <span class="text-foreground font-medium"
+                    >{batchDetail.item_count}</span
+                  >
+                </span>
+                <span>
+                  Total qty:
+                  <span class="text-foreground font-medium"
+                    >{batchDetail.total_quantity}</span
+                  >
+                </span>
+                {#if batchDetail.note}
+                  <span>
+                    Note:
+                    <span class="text-foreground font-medium"
+                      >{batchDetail.note}</span
+                    >
+                  </span>
+                {/if}
+              </div>
+
+              {#snippet batchItemCell(row: any, column: any)}
+                {#if column.header === "Qty"}
+                  <span class="font-mono font-medium text-green-600"
+                    >+{row.quantity}</span
+                  >
+                {:else}
+                  {row[column.accessor]}
+                {/if}
+              {/snippet}
+              <DataTable
+                data={batchDetail.items}
+                columns={[
+                  { header: "Product", accessor: "product_name" },
+                  { header: "SKU", accessor: "sku" },
+                  { header: "Qty", accessor: "quantity" },
+                ]}
+                cell={batchItemCell}
+              />
+            {/if}
+          </div>
+        </div>
       </div>
     {/if}
 

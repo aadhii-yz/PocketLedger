@@ -31,6 +31,19 @@ func main() {
 		return e.Next()
 	})
 
+	// Prevent deleting vendors that are still referenced by purchase batches.
+	app.OnRecordDelete("vendors").BindFunc(func(e *core.RecordEvent) error {
+		id := e.Record.Id
+		var batchCount int
+		if err := app.DB().NewQuery("SELECT COUNT(*) FROM stock_batches WHERE vendor = {:id}").Bind(dbx.Params{"id": id}).Row(&batchCount); err != nil {
+			return err
+		}
+		if batchCount > 0 {
+			return apis.NewBadRequestError("Cannot delete a vendor that has purchase batches.", nil)
+		}
+		return e.Next()
+	})
+
 	// Prevent deleting locations that are still referenced by stock, bills, or transfers.
 	app.OnRecordDelete("locations").BindFunc(func(e *core.RecordEvent) error {
 		id := e.Record.Id
@@ -90,6 +103,26 @@ func main() {
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.GET("/stock/movements", handlers.StockMovements(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+
+		// Purchase batches — multi-product stock entry, grouped per vendor purchase
+		g.POST("/stock/batches/create", handlers.CreateBatch(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.GET("/stock/batches", handlers.ListBatches(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.GET("/stock/batches/next-number", handlers.NextBatchNumberPreview(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.GET("/stock/batches/{id}", handlers.BatchDetail(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+
+		// Vendors
+		g.GET("/vendors", handlers.ListVendors(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.POST("/vendors", handlers.CreateVendor(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.PATCH("/vendors/{id}", handlers.UpdateVendor(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.DELETE("/vendors/{id}", handlers.DeleteVendor(app)).
+			BindFunc(middleware.RequireRole("admin"))
 
 		// Transfers
 		g.GET("/transfers", handlers.ListTransfers(app)).

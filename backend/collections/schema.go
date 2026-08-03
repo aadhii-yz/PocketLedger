@@ -14,6 +14,8 @@ func CreateCollections(app core.App) error {
 		ensureCategories,
 		ensureProducts,
 		ensureStock,
+		ensureVendors,
+		ensureStockBatches,
 		ensureStockMovements,
 		ensureBills,
 		ensureBillItems,
@@ -287,6 +289,84 @@ func ensureStock(app core.App) error {
 	return app.Save(stockCol)
 }
 
+func ensureVendors(app core.App) error {
+	if _, err := app.FindCollectionByNameOrId("vendors"); err == nil {
+		return nil
+	}
+	stockRole := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'stock_entry'"
+	col := core.NewBaseCollection("vendors")
+	col.ListRule = new(stockRole)
+	col.ViewRule = new(stockRole)
+	col.CreateRule = new(stockRole)
+	col.UpdateRule = new(stockRole)
+	col.DeleteRule = new("@request.auth.role = 'admin'")
+	col.Fields.Add(&core.TextField{Name: "name", Required: true})
+	col.Fields.Add(&core.TextField{Name: "phone"})
+	col.Fields.Add(&core.TextField{Name: "address"})
+	col.Fields.Add(&core.TextField{Name: "note"})
+	col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	return app.Save(col)
+}
+
+func ensureStockBatches(app core.App) error {
+	col, err := app.FindCollectionByNameOrId("stock_batches")
+	if err == nil {
+		// Upgrade path: ensure indexes exist.
+		changed := false
+		hasNumIdx := false
+		hasLocIdx := false
+		for _, idx := range col.Indexes {
+			if strings.Contains(idx, "idx_batches_number") {
+				hasNumIdx = true
+			}
+			if strings.Contains(idx, "idx_batches_location_created") {
+				hasLocIdx = true
+			}
+		}
+		if !hasNumIdx {
+			col.Indexes = append(col.Indexes, "CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_number ON {{stock_batches}} (batch_number)")
+			changed = true
+		}
+		if !hasLocIdx {
+			col.Indexes = append(col.Indexes, "CREATE INDEX IF NOT EXISTS idx_batches_location_created ON {{stock_batches}} (location, created DESC)")
+			changed = true
+		}
+		if changed {
+			return app.Save(col)
+		}
+		return nil
+	}
+	// Fresh install.
+	stockRole := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'stock_entry'"
+	col = core.NewBaseCollection("stock_batches")
+	col.ListRule = new(stockRole)
+	col.ViewRule = new(stockRole)
+	col.CreateRule = new(stockRole)
+	col.UpdateRule = new("@request.auth.role = 'admin'")
+	col.DeleteRule = new("@request.auth.role = 'admin'")
+	col.Fields.Add(&core.TextField{Name: "batch_number", Required: true})
+	col.Fields.Add(&core.RelationField{
+		Name:         "vendor",
+		CollectionId: colId(app, "vendors"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.RelationField{
+		Name:         "location",
+		Required:     true,
+		CollectionId: colId(app, "locations"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.TextField{Name: "note"})
+	col.Fields.Add(&core.NumberField{Name: "item_count", Required: true})
+	col.Fields.Add(&core.NumberField{Name: "total_quantity", Required: true})
+	col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	col.Indexes = append(col.Indexes,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_number ON {{stock_batches}} (batch_number)",
+		"CREATE INDEX IF NOT EXISTS idx_batches_location_created ON {{stock_batches}} (location, created DESC)",
+	)
+	return app.Save(col)
+}
+
 func ensureStockMovements(app core.App) error {
 	movCol, err := app.FindCollectionByNameOrId("stock_movements")
 	if err != nil {
@@ -318,6 +398,11 @@ func ensureStockMovements(app core.App) error {
 		col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
 		col.Fields.Add(&core.TextField{Name: "reference"})
 		col.Fields.Add(&core.TextField{Name: "note"})
+		col.Fields.Add(&core.RelationField{
+			Name:         "batch",
+			CollectionId: colId(app, "stock_batches"),
+			MaxSelect:    1,
+		})
 		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Indexes = append(col.Indexes,
 			"CREATE INDEX IF NOT EXISTS idx_movements_product_location ON {{stock_movements}} (product, location DESC)",
@@ -337,6 +422,15 @@ func ensureStockMovements(app core.App) error {
 		movCol.Fields.Add(&core.RelationField{
 			Name:         "location",
 			CollectionId: colId(app, "locations"),
+			MaxSelect:    1,
+		})
+		changed = true
+	}
+
+	if movCol.Fields.GetByName("batch") == nil {
+		movCol.Fields.Add(&core.RelationField{
+			Name:         "batch",
+			CollectionId: colId(app, "stock_batches"),
 			MaxSelect:    1,
 		})
 		changed = true
