@@ -1,3 +1,4 @@
 temp/
 .env
 printer_ui/
+serve-lan.sh

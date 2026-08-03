@@ -10,6 +10,7 @@
     icon: ComponentType<Icon>;
     trend?: "up" | "down" | "neutral";
     delay?: number;
+    onclick?: () => void;
   }
 
   let {
@@ -19,6 +20,7 @@
     icon: IconComponent,
     trend = "neutral",
     delay = 0,
+    onclick,
   }: Props = $props();
 
   const trendColors = {
@@ -28,9 +30,14 @@
   };
 </script>
 
-<div
+<button
+  type="button"
+  tabindex={onclick ? 0 : -1}
+  onclick={onclick}
   in:fly={{ y: 20, duration: 300, delay: delay * 1000 }}
-  class="bg-card rounded-xl p-6 shadow-sm border border-border cursor-pointer transition-transform hover:-translate-y-1"
+  class="w-full text-left bg-card rounded-xl p-6 shadow-sm border border-border {onclick
+    ? 'cursor-pointer transition-transform hover:-translate-y-1'
+    : ''}"
 >
   <div class="flex items-start justify-between mb-4">
     <div class="flex-1">
@@ -52,4 +59,4 @@
       {change}
     </p>
   {/if}
-</div>
+</button>

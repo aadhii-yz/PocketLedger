@@ -10,6 +10,7 @@
     Plus,
     AlertTriangle,
     DollarSign,
+    Coins,
     Search,
     X,
     AlertCircle,
@@ -46,6 +47,7 @@
     category: string;
     locationId: string;
     locationName: string;
+    costPrice: number;
     sellingPrice: number;
     quantity: number;
     lowStockThreshold: number;
@@ -132,6 +134,16 @@
     { value: "batches", label: "Batches", icon: Receipt },
   ];
 
+  // ── Low Stock card → reorder view ──────────────────────────────────────────
+  function goToReorder() {
+    viewMode = "reorder";
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>(".current-stock-table")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
   // ── Reorder threshold editing ───────────────────────────────────────────────
   let editingThreshold = $state<string | null>(null);
   let thresholdEditValue = $state("");
@@ -166,11 +178,11 @@
 
   // Inline vendor management inside the batch modal
   let showVendorForm = $state(false);
-  let vendorForm = $state({ name: "", phone: "" });
+  let vendorForm = $state({ name: "", phone: "", note: "" });
   let vendorSaving = $state(false);
   let vendorError = $state("");
   let showVendorManage = $state(false);
-  let vendorManage = $state<{ id: string; name: string; phone: string } | null>(null);
+  let vendorManage = $state<{ id: string; name: string; phone: string; note: string } | null>(null);
   let vendorManageSaving = $state(false);
   let vendorManageError = $state("");
 
@@ -251,6 +263,7 @@
           category: p?.expand?.category?.name || "",
           locationId: s.location,
           locationName: locationMap.get(s.location) || s.location,
+          costPrice: p?.cost_price || 0,
           sellingPrice: p?.selling_price || 0,
           quantity: s.quantity as number,
           lowStockThreshold: s.low_stock_threshold as number,
@@ -270,6 +283,7 @@
             category: p.expand?.category?.name || "",
             locationId: "",
             locationName: "—",
+            costPrice: p.cost_price || 0,
             sellingPrice: p.selling_price || 0,
             quantity: 0,
             lowStockThreshold: 0,
@@ -452,6 +466,7 @@
     const parsed = VendorFormSchema.safeParse({
       name: vendorForm.name,
       phone: vendorForm.phone,
+      note: vendorForm.note,
     });
     if (!parsed.success) {
       vendorError = firstError(parsed.error);
@@ -466,7 +481,7 @@
       });
       vendors = [...vendors, rec as Vendor];
       batchForm.vendor_id = rec.id;
-      vendorForm = { name: "", phone: "" };
+      vendorForm = { name: "", phone: "", note: "" };
       showVendorForm = false;
       syncBatchNumber();
     } catch (e: any) {
@@ -481,6 +496,7 @@
     const parsed = VendorFormSchema.safeParse({
       name: vendorManage.name,
       phone: vendorManage.phone,
+      note: vendorManage.note,
     });
     if (!parsed.success) {
       vendorManageError = firstError(parsed.error);
@@ -602,7 +618,11 @@
   }
 
   // ── Derived ────────────────────────────────────────────────────────────────
-  let totalStockValue = $derived(
+  let totalStockCostValue = $derived(
+    products.reduce((sum, p) => sum + p.costPrice * p.quantity, 0),
+  );
+
+  let totalStockSellingValue = $derived(
     products.reduce((sum, p) => sum + p.sellingPrice * p.quantity, 0),
   );
 
@@ -707,6 +727,7 @@
           category: p.category,
           locationId: "",
           locationName: "—",
+          costPrice: p.costPrice,
           sellingPrice: p.sellingPrice,
           quantity: 0,
           totalQuantity: 0,
@@ -963,19 +984,19 @@
 
     <!-- Summary Cards -->
     <div
-      class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-6 md:mb-8"
+      class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 mb-6 md:mb-8"
     >
       <StatCard
-        title="Total Products"
-        value={products.length}
-        change="In catalog"
-        icon={Package}
+        title="Stock Cost Value"
+        value={`₹${totalStockCostValue.toLocaleString("en-IN")}`}
+        change="Total inventory"
+        icon={Coins}
         trend="neutral"
         delay={0}
       />
       <StatCard
-        title="Stock Value"
-        value={`₹${(totalStockValue / 1000).toFixed(0)}K`}
+        title="Stock Selling Price Value"
+        value={`₹${totalStockSellingValue.toLocaleString("en-IN")}`}
         change="Total inventory"
         icon={DollarSign}
         trend="up"
@@ -988,14 +1009,7 @@
         icon={AlertTriangle}
         trend="down"
         delay={0.2}
-      />
-      <StatCard
-        title="Purchase Batches"
-        value={batches.length}
-        change="Vendor deliveries"
-        icon={Receipt}
-        trend="neutral"
-        delay={0.3}
+        onclick={goToReorder}
       />
     </div>
 
@@ -1182,16 +1196,16 @@
       {/snippet}
 
     <!-- Current Stock Levels Table -->
-    <Card class="mb-6 md:mb-8">
+    <Card class="mb-6 md:mb-8 current-stock-table scroll-mt-6">
       <div
         class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5"
       >
         <h3 class="text-lg md:text-xl">
           Current Stock Levels
-          <span class="ml-2 text-sm font-normal text-muted-foreground">
-            ({activeRows.length}{searchQuery
-              ? ` of ${baseRowCount}`
-              : ""})
+          <span
+            class="ml-2 inline-flex items-center justify-center min-w-8 h-8 px-2.5 rounded-lg text-base font-bold bg-primary/10 text-primary align-middle"
+          >
+            {activeRows.length}{searchQuery ? ` of ${baseRowCount}` : ""}
           </span>
         </h3>
 
@@ -1524,6 +1538,12 @@
                       placeholder="Phone (optional)"
                       class="w-full px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
                     />
+                    <input
+                      type="text"
+                      bind:value={vendorForm.note}
+                      placeholder="Notes (optional)"
+                      class="w-full px-3 py-2 text-sm bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
+                    />
                     <div class="flex gap-2">
                       <Button type="submit" disabled={vendorSaving}>
                         {vendorSaving ? "Saving…" : "Add Vendor"}
@@ -1591,6 +1611,7 @@
                                 id: v.id,
                                 name: v.name,
                                 phone: v.phone || "",
+                                note: v.note || "",
                               })}
                             class="p-1.5 text-primary hover:bg-primary/10 rounded transition-colors"
                             aria-label="Edit vendor"
