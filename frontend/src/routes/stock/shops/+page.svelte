@@ -1,5 +1,7 @@
 <script lang="ts">
   import Card from "$lib/components/Card.svelte";
+  import StatCard from "$lib/components/StatCard.svelte";
+  import Button from "$lib/components/Button.svelte";
   import DataTable from "$lib/components/DataTable.svelte";
   import PageHeader from "$lib/components/PageHeader.svelte";
   import LoadingSpinner from "$lib/components/LoadingSpinner.svelte";
@@ -15,8 +17,11 @@
     Check,
     Edit,
     X,
+    Coins,
+    DollarSign,
   } from "lucide-svelte";
   import { pb, customFetch } from "$lib/pb";
+  import { StockAdjustFormSchema, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
 
   interface Shop {
@@ -31,6 +36,7 @@
     sku: string;
     barcode: string;
     category: string;
+    costPrice: number;
     sellingPrice: number;
     quantity: number;
     lowStockThreshold: number;
@@ -57,6 +63,17 @@
   let loading = $state(true);
   let loadingStock = $state(false);
   let errorMsg = $state("");
+
+  // ── Single-product adjust modal ────────────────────────────────────────────
+  let showAdjustModal = $state(false);
+  let adjustSaving = $state(false);
+  let adjustForm = $state({
+    productId: "",
+    productName: "",
+    quantity: "",
+    type: "purchase",
+    note: "",
+  });
 
   onMount(async () => {
     try {
@@ -95,6 +112,7 @@
         sku: s.expand?.product?.sku || "",
         barcode: s.expand?.product?.barcode || "",
         category: s.expand?.product?.expand?.category?.name || "",
+        costPrice: s.expand?.product?.cost_price || 0,
         sellingPrice: s.expand?.product?.selling_price || 0,
         quantity: s.quantity as number,
         lowStockThreshold: s.low_stock_threshold as number,
@@ -112,6 +130,75 @@
     selectedShopId = shopId;
     await loadShopStock(shopId);
   }
+
+  // ── Single-product adjust modal ────────────────────────────────────────────
+  function openAdjust(row: ShopStockRow, e?: Event) {
+    e?.stopPropagation();
+    adjustForm = {
+      productId: row.productId,
+      productName: row.name,
+      quantity: "",
+      type: "purchase",
+      note: "",
+    };
+    showAdjustModal = true;
+    errorMsg = "";
+  }
+
+  function closeAdjustModal() {
+    showAdjustModal = false;
+    errorMsg = "";
+  }
+
+  async function handleAdjustSubmit(e: SubmitEvent) {
+    e.preventDefault();
+    const parsed = StockAdjustFormSchema.safeParse({
+      productId: adjustForm.productId,
+      quantity: adjustForm.quantity,
+      type: adjustForm.type,
+      note: adjustForm.note,
+    });
+    if (!parsed.success) {
+      errorMsg = firstError(parsed.error);
+      return;
+    }
+    adjustSaving = true;
+    errorMsg = "";
+    try {
+      await customFetch("/stock/adjust", {
+        method: "POST",
+        body: JSON.stringify({
+          product_id: parsed.data.productId,
+          location_id: selectedShopId,
+          quantity: parsed.data.quantity,
+          type: parsed.data.type,
+          note: parsed.data.note || `${parsed.data.type} entry`,
+        }),
+      });
+      closeAdjustModal();
+      await loadShopStock(selectedShopId);
+    } catch (e: any) {
+      errorMsg = e.message || "Failed to adjust stock";
+      // Form stays open so the user can correct and retry.
+    } finally {
+      adjustSaving = false;
+    }
+  }
+
+  // ── Summary cards (per selected shop) ──────────────────────────────────────
+  let totalCostValue = $derived(
+    shopStock.reduce((s, r) => s + r.costPrice * r.quantity, 0),
+  );
+
+  let totalValue = $derived(
+    shopStock.reduce((s, r) => s + r.sellingPrice * r.quantity, 0),
+  );
+
+  let lowStockCount = $derived(
+    shopStock.filter(
+      (r) => r.lowStockThreshold > 0 && r.quantity <= r.lowStockThreshold,
+    ).length,
+  );
 
   // ── Reorder threshold save ─────────────────────────────────────────────────
   async function saveThreshold(stockId: string) {
@@ -140,6 +227,7 @@
     { header: "Stock", accessor: "quantity", sortable: true },
     { header: "Price", accessor: "sellingPrice", sortable: true },
     { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
+    { header: "Actions" },
   ];
 </script>
 
@@ -185,6 +273,44 @@
             {shop.name}
           </button>
         {/each}
+      </div>
+
+      <!-- Summary cards (per selected shop) -->
+      <div
+        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-6"
+      >
+        <StatCard
+          title="Products in Shop"
+          value={shopStock.length}
+          change="Distinct products"
+          icon={Package}
+          trend="neutral"
+          delay={0}
+        />
+        <StatCard
+          title="Stock Cost Value"
+          value={`₹${totalCostValue.toLocaleString("en-IN")}`}
+          change="Total inventory"
+          icon={Coins}
+          trend="neutral"
+          delay={0.1}
+        />
+        <StatCard
+          title="Stock Selling Price Value"
+          value={`₹${totalValue.toLocaleString("en-IN")}`}
+          change="Total inventory"
+          icon={DollarSign}
+          trend="up"
+          delay={0.2}
+        />
+        <StatCard
+          title="Low Stock Items"
+          value={lowStockCount}
+          change="Need reorder"
+          icon={AlertTriangle}
+          trend="down"
+          delay={0.3}
+        />
       </div>
 
       {#if lowStockAlerts.length > 0}
@@ -294,6 +420,16 @@
                   {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
                 </span>
               {/if}
+            {:else if column.header === "Actions"}
+              <div class="flex gap-1">
+                <button
+                  onclick={(e) => openAdjust(row, e)}
+                  class="p-2 hover:bg-primary/10 rounded transition-colors"
+                  title="Adjust stock"
+                >
+                  <Edit class="w-4 h-4 text-primary" />
+                </button>
+              </div>
             {:else}
               {row[column.accessor]}
             {/if}
@@ -301,5 +437,108 @@
           <DataTable data={shopStock} {columns} {cell} sortable paginated pageSize={15} />
         {/if}
       </Card>
+    {/if}
+
+    <!-- ═══ Single-Product Adjust Modal ══════════════════════════════════════ -->
+    {#if showAdjustModal}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeAdjustModal}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-md bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="flex items-center justify-between px-5 py-4 border-b border-border"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">Adjust Stock</h3>
+              <p class="text-sm text-muted-foreground truncate max-w-72">
+                {adjustForm.productName}
+              </p>
+            </div>
+            <button
+              onclick={closeAdjustModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onsubmit={handleAdjustSubmit} class="p-5 space-y-4">
+            {#if errorMsg}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            {/if}
+
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="shopAdjustType"
+                  >Type <span class="text-destructive">*</span></label
+                >
+                <select
+                  id="shopAdjustType"
+                  bind:value={adjustForm.type}
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                >
+                  <option value="purchase">Purchase</option>
+                  <option value="adjustment">Adjustment</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  class="block mb-1.5 text-sm text-muted-foreground"
+                  for="shopAdjustQty"
+                  >Quantity <span class="text-destructive">*</span></label
+                >
+                <input
+                  id="shopAdjustQty"
+                  type="number"
+                  bind:value={adjustForm.quantity}
+                  placeholder="Positive / negative"
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="shopAdjustNote"
+                >Note</label
+              >
+              <input
+                id="shopAdjustNote"
+                type="text"
+                bind:value={adjustForm.note}
+                placeholder="Optional note"
+                class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+              />
+            </div>
+
+            <div class="flex gap-3 pt-1">
+              <Button type="submit" disabled={adjustSaving}>
+                {adjustSaving ? "Saving…" : "Save Adjustment"}
+              </Button>
+              <Button type="button" variant="outline" onclick={closeAdjustModal}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
     {/if}
 

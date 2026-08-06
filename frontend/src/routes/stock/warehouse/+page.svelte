@@ -21,12 +21,12 @@
     Receipt,
     Check,
     Edit,
+    Coins,
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
   import { StockAdjustFormSchema, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
-  import { slide } from "svelte/transition";
 
   interface WarehouseStock {
     stockId: string;
@@ -35,6 +35,7 @@
     sku: string;
     barcode: string;
     category: string;
+    costPrice: number;
     sellingPrice: number;
     quantity: number;
     lowStockThreshold: number;
@@ -49,6 +50,7 @@
   let loading = $state(true);
   let errorMsg = $state("");
   let showAddForm = $state(false);
+  let adjustMode = $state(false);
   let saving = $state(false);
   let searchQuery = $state("");
   let searchInputEl = $state<HTMLInputElement | null>(null);
@@ -106,6 +108,7 @@
         sku: s.expand?.product?.sku || "",
         barcode: s.expand?.product?.barcode || "",
         category: s.expand?.product?.expand?.category?.name || "",
+        costPrice: s.expand?.product?.cost_price || 0,
         sellingPrice: s.expand?.product?.selling_price || 0,
         quantity: s.quantity as number,
         lowStockThreshold: s.low_stock_threshold as number,
@@ -126,6 +129,25 @@
     productSearch = "";
     showProductDropdown = false;
     showAddForm = false;
+    adjustMode = false;
+    errorMsg = "";
+  }
+
+  function closeAddModal() {
+    showAddForm = false;
+    adjustMode = false;
+    errorMsg = "";
+  }
+
+  // Opens the add-stock modal pre-filled with a row's product (adjust mode),
+  // mirroring the inventory page's per-row adjust action.
+  function openAdjust(row: WarehouseStock, e?: Event) {
+    e?.stopPropagation();
+    adjustMode = true;
+    formData = { productId: row.productId, quantity: "", type: "purchase", note: "" };
+    productSearch = row.name;
+    showProductDropdown = false;
+    showAddForm = true;
     errorMsg = "";
   }
 
@@ -163,6 +185,9 @@
     }
   }
 
+  let totalCostValue = $derived(
+    stock.reduce((s, r) => s + r.costPrice * r.quantity, 0),
+  );
   let totalValue = $derived(
     stock.reduce((s, r) => s + r.sellingPrice * r.quantity, 0),
   );
@@ -273,6 +298,7 @@
     { header: "Stock", accessor: "quantity", sortable: true },
     { header: "Price", accessor: "sellingPrice", sortable: true },
     { header: "Reorder At", accessor: "lowStockThreshold", sortable: true },
+    { header: "Actions" },
   ];
 </script>
 
@@ -284,16 +310,13 @@
 
   {#snippet addBtn()}
     <Button
-      icon={showAddForm ? X : Plus}
+      icon={Plus}
       onclick={() => {
-        if (showAddForm) {
-          resetForm();
-        } else {
-          showAddForm = true;
-        }
+        resetForm();
+        showAddForm = true;
       }}
     >
-      {showAddForm ? "Cancel" : "Add Stock"}
+      Add Stock
     </Button>
   {/snippet}
     <PageHeader
@@ -312,7 +335,9 @@
       </div>
     {/if}
 
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-6 mb-6">
+    <div
+      class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-6"
+    >
       <StatCard
         title="Products in Warehouse"
         value={stock.length}
@@ -322,12 +347,20 @@
         delay={0}
       />
       <StatCard
-        title="Stock Value"
-        value={`₹${(totalValue / 1000).toFixed(0)}K`}
-        change="Total value"
+        title="Stock Cost Value"
+        value={`₹${totalCostValue.toLocaleString("en-IN")}`}
+        change="Total inventory"
+        icon={Coins}
+        trend="neutral"
+        delay={0.1}
+      />
+      <StatCard
+        title="Stock Selling Price Value"
+        value={`₹${totalValue.toLocaleString("en-IN")}`}
+        change="Total inventory"
         icon={DollarSign}
         trend="up"
-        delay={0.1}
+        delay={0.2}
       />
       <StatCard
         title="Low Stock Items"
@@ -335,81 +368,132 @@
         change="Need reorder"
         icon={AlertTriangle}
         trend="down"
-        delay={0.2}
+        delay={0.3}
       />
     </div>
 
     {#if showAddForm}
-      <div transition:slide={{ duration: 300 }}>
-        <Card class="mb-6">
-          <h3 class="mb-4 text-lg">Add Warehouse Stock</h3>
-          <form onsubmit={handleSubmit} class="space-y-4">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label class="block mb-2 text-sm text-muted-foreground" for="whProduct">
-                  Product <span class="text-destructive">*</span>
-                </label>
-                {#if formData.productId}
-                  <div class="flex items-center gap-2 px-4 py-3 bg-input-background border border-border rounded-lg">
-                    <span class="flex-1 text-sm font-medium truncate">{productSearch}</span>
-                    <button
-                      type="button"
-                      onclick={() => { formData.productId = ""; productSearch = ""; setTimeout(() => productSearchInputEl?.focus(), 50); }}
-                      class="text-muted-foreground hover:text-foreground transition-colors shrink-0"
-                      aria-label="Clear product"
-                    >
-                      <X class="w-4 h-4" />
-                    </button>
-                  </div>
-                {:else}
-                  <div class="flex gap-2 items-center">
-                    <div class="relative flex-1">
-                      <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-                      <input
-                        id="whProduct"
-                        type="text"
-                        bind:value={productSearch}
-                        bind:this={productSearchInputEl}
-                        onkeydown={handleProductSearchKeydown}
-                        oninput={() => (showProductDropdown = true)}
-                        onfocus={() => { if (productSearch.trim()) showProductDropdown = true; }}
-                        onblur={() => setTimeout(() => (showProductDropdown = false), 150)}
-                        placeholder="Search by name, SKU or scan barcode…"
-                        class="w-full pl-9 pr-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
-                      />
-                      {#if showProductDropdown && filteredProductOptions.length > 0}
-                        <div class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg">
-                          {#each filteredProductOptions.slice(0, 20) as p (p.id)}
-                            <button
-                              type="button"
-                              onmousedown={() => selectProduct(p)}
-                              class="w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors border-b border-border last:border-0"
-                            >
-                              <span class="font-medium">{p.name}</span>
-                              <span class="text-xs text-muted-foreground ml-2">{p.sku}{p.sku && p.barcode ? " • " : ""}{p.barcode}</span>
-                            </button>
-                          {/each}
-                        </div>
-                      {/if}
-                    </div>
-                    <BarcodeScanner
-                      onScan={handleBarcodeScan}
-                      class="p-3 bg-muted border border-border rounded-lg hover:bg-primary/10 hover:border-primary transition-colors"
-                    />
-                  </div>
-                {/if}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeAddModal}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-md bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="flex items-center justify-between px-5 py-4 border-b border-border"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">
+                {adjustMode ? "Adjust Stock" : "Add Warehouse Stock"}
+              </h3>
+              <p class="text-sm text-muted-foreground truncate max-w-72">
+                {adjustMode ? productSearch : warehouseName}
+              </p>
+            </div>
+            <button
+              onclick={closeAddModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onsubmit={handleSubmit} class="p-5 space-y-4">
+            {#if errorMsg}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {errorMsg}
               </div>
+            {/if}
+
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="whProduct"
+                >Product <span class="text-destructive">*</span></label
+              >
+              {#if formData.productId}
+                <div
+                  class="flex items-center gap-2 px-4 py-2.5 bg-input-background border border-border rounded-lg"
+                >
+                  <span class="flex-1 text-sm font-medium truncate"
+                    >{productSearch}</span
+                  >
+                  <button
+                    type="button"
+                    onclick={() => { formData.productId = ""; productSearch = ""; setTimeout(() => productSearchInputEl?.focus(), 50); }}
+                    class="text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    aria-label="Clear product"
+                  >
+                    <X class="w-4 h-4" />
+                  </button>
+                </div>
+              {:else}
+                <div class="flex gap-2 items-center">
+                  <div class="relative flex-1">
+                    <Search
+                      class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+                    />
+                    <input
+                      id="whProduct"
+                      type="text"
+                      bind:value={productSearch}
+                      bind:this={productSearchInputEl}
+                      onkeydown={handleProductSearchKeydown}
+                      oninput={() => (showProductDropdown = true)}
+                      onfocus={() => { if (productSearch.trim()) showProductDropdown = true; }}
+                      onblur={() => setTimeout(() => (showProductDropdown = false), 150)}
+                      placeholder="Search by name, SKU or scan barcode…"
+                      class="w-full pl-9 pr-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                    />
+                    {#if showProductDropdown && filteredProductOptions.length > 0}
+                      <div
+                        class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
+                      >
+                        {#each filteredProductOptions.slice(0, 20) as p (p.id)}
+                          <button
+                            type="button"
+                            onmousedown={() => selectProduct(p)}
+                            class="w-full text-left px-4 py-2.5 text-sm hover:bg-muted transition-colors border-b border-border last:border-0"
+                          >
+                            <span class="font-medium">{p.name}</span>
+                            <span class="text-xs text-muted-foreground ml-2"
+                              >{p.sku}{p.sku && p.barcode ? " • " : ""}{p.barcode}</span
+                            >
+                          </button>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                  <BarcodeScanner
+                    onScan={handleBarcodeScan}
+                    class="p-3 bg-muted border border-border rounded-lg hover:bg-primary/10 hover:border-primary transition-colors"
+                  />
+                </div>
+              {/if}
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
               <div>
                 <label
-                  class="block mb-2 text-sm text-muted-foreground"
+                  class="block mb-1.5 text-sm text-muted-foreground"
                   for="whType"
                   >Type <span class="text-destructive">*</span></label
                 >
                 <select
                   id="whType"
                   bind:value={formData.type}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  required
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
                 >
                   <option value="purchase">Purchase</option>
                   <option value="adjustment">Adjustment</option>
@@ -417,44 +501,44 @@
               </div>
               <div>
                 <label
-                  class="block mb-2 text-sm text-muted-foreground"
+                  class="block mb-1.5 text-sm text-muted-foreground"
                   for="whQty"
+                  >Quantity <span class="text-destructive">*</span></label
                 >
-                  Quantity <span class="text-destructive">*</span>
-                </label>
                 <input
                   id="whQty"
                   type="number"
                   bind:value={formData.quantity}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="Positive to add, negative to remove"
-                  required
-                />
-              </div>
-              <div>
-                <label
-                  class="block mb-2 text-sm text-muted-foreground"
-                  for="whNote">Note</label
-                >
-                <input
-                  id="whNote"
-                  type="text"
-                  bind:value={formData.note}
-                  class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
-                  placeholder="Optional note"
+                  class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                  placeholder="Positive / negative"
                 />
               </div>
             </div>
-            <div class="flex gap-3">
-              <Button type="submit" disabled={saving}
-                >{saving ? "Saving…" : "Add Stock"}</Button
+
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="whNote">Note</label
               >
-              <Button type="button" variant="outline" onclick={resetForm}
-                >Cancel</Button
-              >
+              <input
+                id="whNote"
+                type="text"
+                bind:value={formData.note}
+                placeholder="Optional note"
+                class="w-full px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+              />
+            </div>
+
+            <div class="flex gap-3 pt-1">
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Add Stock"}
+              </Button>
+              <Button type="button" variant="outline" onclick={closeAddModal}>
+                Cancel
+              </Button>
             </div>
           </form>
-        </Card>
+        </div>
       </div>
     {/if}
 
@@ -570,6 +654,16 @@
                 {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
               </span>
             {/if}
+          {:else if column.header === "Actions"}
+            <div class="flex gap-1">
+              <button
+                onclick={(e) => openAdjust(row, e)}
+                class="p-2 hover:bg-primary/10 rounded transition-colors"
+                title="Adjust stock"
+              >
+                <Edit class="w-4 h-4 text-primary" />
+              </button>
+            </div>
           {:else}
             {row[column.accessor]}
           {/if}

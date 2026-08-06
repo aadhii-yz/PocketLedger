@@ -1414,7 +1414,7 @@
         >
           <!-- Header -->
           <div
-            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-10"
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-30"
           >
             <div>
               <h3 class="text-lg font-semibold">Add Stock Batch</h3>
@@ -1951,7 +1951,7 @@
           onclick={(e) => e.stopPropagation()}
         >
           <div
-            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-10"
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-30"
           >
             <div>
               <h3 class="text-lg font-semibold">
