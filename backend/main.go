@@ -127,6 +127,8 @@ func main() {
 		// Transfers
 		g.GET("/transfers", handlers.ListTransfers(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.GET("/transfers/{id}", handlers.GetTransfer(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.POST("/transfers/create", handlers.CreateTransfer(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.POST("/transfers/{id}/complete", handlers.CompleteTransfer(app)).

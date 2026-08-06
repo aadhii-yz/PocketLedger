@@ -22,6 +22,7 @@ type createTransferRequest struct {
 	FromLocation string              `json:"from_location"`
 	ToLocation   string              `json:"to_location"`
 	Notes        string              `json:"notes"`
+	BatchIDs     []string            `json:"batch_ids"`
 	Items        []transferItemInput `json:"items"`
 }
 
@@ -57,15 +58,27 @@ func ListTransfers(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 
-		// Pre-fetch all locations once to avoid N+1 queries.
+		// Pre-fetch all locations and batches once to avoid N+1 queries.
 		allLocations, _ := app.FindRecordsByFilter("locations", "id != ''", "name", 0, 0)
 		locMap := make(map[string]string, len(allLocations))
 		for _, loc := range allLocations {
 			locMap[loc.Id] = loc.GetString("name")
 		}
+		allBatches, _ := app.FindRecordsByFilter("stock_batches", "id != ''", "", 0, 0)
+		batchMap := make(map[string]string, len(allBatches))
+		for _, b := range allBatches {
+			batchMap[b.Id] = b.GetString("batch_number")
+		}
 
 		result := make([]map[string]any, 0, len(records))
 		for _, r := range records {
+			batchIDs := r.GetStringSlice("batch_ids")
+			batchNumbers := make([]string, 0, len(batchIDs))
+			for _, bid := range batchIDs {
+				if num, ok := batchMap[bid]; ok {
+					batchNumbers = append(batchNumbers, num)
+				}
+			}
 			result = append(result, map[string]any{
 				"id":                 r.Id,
 				"transfer_number":    r.GetString("transfer_number"),
@@ -75,11 +88,85 @@ func ListTransfers(app core.App) func(*core.RequestEvent) error {
 				"to_location_name":   locMap[r.GetString("to_location")],
 				"status":             r.GetString("status"),
 				"notes":              r.GetString("notes"),
+				"batch_ids":          batchIDs,
+				"batch_numbers":      batchNumbers,
 				"created_by":         r.GetString("created_by"),
 				"created":            r.GetString("created"),
 			})
 		}
 		return e.JSON(http.StatusOK, result)
+	}
+}
+
+// GetTransfer returns a single transfer header plus its line items.
+func GetTransfer(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		id := e.Request.PathValue("id")
+		transfer, err := app.FindRecordById("stock_transfers", id)
+		if err != nil {
+			return e.JSON(http.StatusNotFound, map[string]string{"message": "transfer not found"})
+		}
+
+		allLocations, _ := app.FindRecordsByFilter("locations", "id != ''", "name", 0, 0)
+		locMap := make(map[string]string, len(allLocations))
+		for _, loc := range allLocations {
+			locMap[loc.Id] = loc.GetString("name")
+		}
+		allBatches, _ := app.FindRecordsByFilter("stock_batches", "id != ''", "", 0, 0)
+		batchMap := make(map[string]string, len(allBatches))
+		for _, b := range allBatches {
+			batchMap[b.Id] = b.GetString("batch_number")
+		}
+		batchIDs := transfer.GetStringSlice("batch_ids")
+		batchNumbers := make([]string, 0, len(batchIDs))
+		for _, bid := range batchIDs {
+			if num, ok := batchMap[bid]; ok {
+				batchNumbers = append(batchNumbers, num)
+			}
+		}
+
+		items, err := app.FindRecordsByFilter(
+			"stock_transfer_items", "transfer = {:t}", "", 0, 0,
+			dbx.Params{"t": id},
+		)
+		if err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		}
+
+		productMap := make(map[string]string)
+		if prods, err := app.FindRecordsByFilter("products", "id != ''", "", 0, 0); err == nil {
+			for _, p := range prods {
+				productMap[p.Id] = p.GetString("sku")
+			}
+		}
+
+		itemResult := make([]map[string]any, 0, len(items))
+		for _, it := range items {
+			pid := it.GetString("product")
+			itemResult = append(itemResult, map[string]any{
+				"product_id":   pid,
+				"product_name": it.GetString("product_name"),
+				"sku":          productMap[pid],
+				"quantity":     it.GetFloat("quantity"),
+				"note":         it.GetString("note"),
+			})
+		}
+
+		return e.JSON(http.StatusOK, map[string]any{
+			"id":                 transfer.Id,
+			"transfer_number":    transfer.GetString("transfer_number"),
+			"from_location":      transfer.GetString("from_location"),
+			"from_location_name": locMap[transfer.GetString("from_location")],
+			"to_location":        transfer.GetString("to_location"),
+			"to_location_name":   locMap[transfer.GetString("to_location")],
+			"status":             transfer.GetString("status"),
+			"notes":              transfer.GetString("notes"),
+			"batch_ids":          batchIDs,
+			"batch_numbers":      batchNumbers,
+			"created_by":         transfer.GetString("created_by"),
+			"created":            transfer.GetString("created"),
+			"items":              itemResult,
+		})
 	}
 }
 
@@ -112,6 +199,12 @@ func CreateTransfer(app core.App) func(*core.RequestEvent) error {
 		maxRetries := 5
 		for retry := 0; retry < maxRetries; retry++ {
 			err = app.RunInTransaction(func(txApp core.App) error {
+				// Validate referenced stock bills exist.
+				for _, bid := range req.BatchIDs {
+					if _, err := txApp.FindRecordById("stock_batches", bid); err != nil {
+						return fmt.Errorf("stock bill %s not found", bid)
+					}
+				}
 				// Validate stock availability before creating any records.
 				for _, item := range req.Items {
 					product, err := txApp.FindRecordById("products", item.ProductID)
@@ -147,6 +240,7 @@ func CreateTransfer(app core.App) func(*core.RequestEvent) error {
 				tr.Set("to_location", req.ToLocation)
 				tr.Set("status", "pending")
 				tr.Set("notes", req.Notes)
+				tr.Set("batch_ids", req.BatchIDs)
 				tr.Set("created_by", e.Auth.Id)
 				if err := txApp.Save(tr); err != nil {
 					return err

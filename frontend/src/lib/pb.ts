@@ -27,7 +27,14 @@ export const customFetch = async (path: string, options: RequestInit = {}): Prom
     throw new Error(err.message || 'Request failed');
   }
   if (res.status === 204) return null;
-  return res.json();
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(
+      'Unexpected server response (not JSON). The backend may be outdated or the route is missing — try restarting the backend server.',
+    );
+  }
 };
 
 /** Map PocketBase role → frontend role */

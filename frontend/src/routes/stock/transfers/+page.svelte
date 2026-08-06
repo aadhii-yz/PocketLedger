@@ -19,10 +19,11 @@
     TrendingUp,
     Receipt,
     Search,
+    ChevronDown,
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
-  import { TransferFormSchema, type Location, firstError } from "$lib/schemas";
+  import { TransferFormSchema, type Location, type StockBatch, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
 
   interface TransferItem {
@@ -30,6 +31,8 @@
     productSearch: string;
     quantity: number;
     note: string;
+    /** Purchase quantity from the source bill (0 = manually added row). */
+    billQty: number;
   }
 
   interface Transfer {
@@ -41,6 +44,8 @@
     to_location_name: string;
     status: "pending" | "completed" | "cancelled";
     notes: string;
+    batch_ids: string[];
+    batch_numbers: string[];
     created: string;
   }
 
@@ -66,8 +71,129 @@
     to_location: "",
     notes: "",
   });
+
+  // Stock bills (purchase batches) selectable on the create-transfer modal
+  let batches = $state<StockBatch[]>([]);
+  let selectedBatchIds = $state<string[]>([]);
+  let billDropdownOpen = $state(false);
+
+  // Bills belonging to the selected from-location (all bills when unset).
+  let fromLocationBills = $derived(
+    formData.from_location
+      ? batches.filter((b) => b.location === formData.from_location)
+      : batches,
+  );
+
+  let selectedBills = $derived(
+    batches.filter((b) => selectedBatchIds.includes(b.id)),
+  );
+
+  $effect(() => {
+    const onDocClick = () => (billDropdownOpen = false);
+    document.addEventListener("click", onDocClick);
+    return () => document.removeEventListener("click", onDocClick);
+  });
+
+  function toggleBill(b: StockBatch) {
+    if (selectedBatchIds.includes(b.id)) {
+      selectedBatchIds = selectedBatchIds.filter((x) => x !== b.id);
+      rebuildItemsFromBills();
+      return;
+    }
+    // A bill implies its location: infer the from-location when unset, and
+    // never mix bills from different locations.
+    if (formData.from_location === "") {
+      formData.from_location = b.location || "";
+    }
+    if (b.location && b.location !== formData.from_location) return;
+    selectedBatchIds = [...selectedBatchIds, b.id];
+    rebuildItemsFromBills();
+  }
+
+  // When the from-location changes, drop bills that no longer belong to it.
+  function handleFromLocationChange() {
+    const hadBills = selectedBatchIds.length > 0;
+    selectedBatchIds = selectedBatchIds.filter((id) => {
+      const bill = batches.find((b) => b.id === id);
+      return !!bill && bill.location === formData.from_location;
+    });
+    if (hadBills) rebuildItemsFromBills();
+  }
+
+  // Rebuilds the transfer items from the selected bills' line items. A
+  // product appearing in several bills gets the summed quantity. Quantities
+  // are capped at the from-location's available stock once that stock has
+  // loaded (the clamp effect below catches late-arriving stock).
+  async function rebuildItemsFromBills() {
+    if (selectedBatchIds.length === 0) {
+      formItems = [{ product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 }];
+      return;
+    }
+    try {
+      const details = await Promise.all(
+        selectedBatchIds.map((id) => customFetch(`/stock/batches/${id}`)),
+      );
+      const productMap = new Map<string, { name: string; qty: number }>();
+      for (const d of details) {
+        for (const it of d?.items || []) {
+          const qty = Number(it.quantity) || 0;
+          const cur = productMap.get(it.product_id);
+          if (cur) cur.qty += qty;
+          else productMap.set(it.product_id, { name: it.product_name || "", qty });
+        }
+      }
+      formItems = [...productMap.entries()]
+        .filter(([, v]) => v.qty > 0)
+        .map(([pid, v]) => ({
+          product_id: pid,
+          productSearch: v.name,
+          quantity: Math.min(v.qty, stockAtLocation.get(pid) ?? v.qty),
+          note: "",
+          billQty: v.qty,
+        }));
+    } catch {
+      // Keep the current items if bill details fail to load.
+    }
+  }
+
+  // Clamp bill-driven quantities once the from-location stock has loaded
+  // (covers late-arriving stock and zero-stock locations). Manual rows are
+  // left alone — their input max already enforces the cap.
+  $effect(() => {
+    if (loadingStock) return;
+    for (const item of formItems) {
+      if (!item.product_id || item.billQty <= 0) continue;
+      const avail = stockAtLocation.get(item.product_id) ?? 0;
+      if (item.quantity > avail) item.quantity = avail;
+    }
+  });
+
+  // ── Transfer detail modal ───────────────────────────────────────────────────
+  interface TransferDetail {
+    id: string;
+    transfer_number: string;
+    from_location_name: string;
+    to_location_name: string;
+    status: "pending" | "completed" | "cancelled";
+    notes: string;
+    created: string;
+    batch_numbers: string[];
+    items: {
+      product_id: string;
+      product_name: string;
+      sku: string;
+      quantity: number;
+      note: string;
+    }[];
+  }
+
+  let showTransferDetail = $state(false);
+  let transferDetail = $state<TransferDetail | null>(null);
+  let transferDetailLoading = $state(false);
+  let transferDetailError = $state("");
+
   let formItems = $state<TransferItem[]>([
-    { product_id: "", productSearch: "", quantity: 1, note: "" },
+    { product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 },
   ]);
   let openItemDropdown = $state(-1);
 
@@ -112,13 +238,14 @@
 
   onMount(async () => {
     try {
-      const [transferRecords, locationRecords, productRecords] =
+      const [transferRecords, locationRecords, productRecords, batchRecords] =
         await Promise.all([
           customFetch("/transfers"),
           pb
             .collection("locations")
             .getFullList({ filter: "is_active = true", sort: "name" }),
           pb.collection("products").getFullList({ sort: "name" }),
+          customFetch("/stock/batches"),
         ]);
       transfers = transferRecords;
       locations = locationRecords.map((l: any) => ({
@@ -131,6 +258,19 @@
         name: p.name,
         sku: p.sku || "",
         barcode: p.barcode || "",
+      }));
+
+      batches = (batchRecords || []).map((b: any) => ({
+        id: b.id,
+        batch_number: b.batch_number || "",
+        vendor: b.vendor || "",
+        vendor_name: b.vendor_name || "",
+        location: b.location || "",
+        location_name: b.location_name || "",
+        note: b.note || "",
+        item_count: b.item_count || 0,
+        total_quantity: b.total_quantity || 0,
+        created: b.created || "",
       }));
     } catch (e: any) {
       errorMsg = e.message || "Failed to load transfers";
@@ -145,7 +285,7 @@
   }
 
   function addItem() {
-    formItems = [...formItems, { product_id: "", productSearch: "", quantity: 1, note: "" }];
+    formItems = [...formItems, { product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 }];
   }
 
   function removeItem(i: number) {
@@ -205,7 +345,8 @@
     errorMsg = "";
     actionMsg = "";
     formData = { from_location: "", to_location: "", notes: "" };
-    formItems = [{ product_id: "", productSearch: "", quantity: 1, note: "" }];
+    formItems = [{ product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 }];
+    selectedBatchIds = [];
     openItemDropdown = -1;
     showCreateForm = true;
   }
@@ -213,6 +354,26 @@
   function closeCreateForm() {
     showCreateForm = false;
     errorMsg = "";
+  }
+
+  async function openTransferDetail(row: any) {
+    if (!row?.id) return;
+    showTransferDetail = true;
+    transferDetail = null;
+    transferDetailError = "";
+    transferDetailLoading = true;
+    try {
+      transferDetail = await customFetch(`/transfers/${row.id}`);
+    } catch (e: any) {
+      transferDetailError = e.message || "Failed to load transfer details";
+    } finally {
+      transferDetailLoading = false;
+    }
+  }
+
+  function closeTransferDetail() {
+    showTransferDetail = false;
+    transferDetail = null;
   }
 
   async function handleCreateTransfer(e: SubmitEvent) {
@@ -240,11 +401,12 @@
           from_location: formData.from_location,
           to_location: formData.to_location,
           notes: formData.notes,
+          batch_ids: selectedBatchIds,
           items: formItems,
         }),
       });
       formData = { from_location: "", to_location: "", notes: "" };
-      formItems = [{ product_id: "", productSearch: "", quantity: 1, note: "" }];
+      formItems = [{ product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 }];
       openItemDropdown = -1;
       showCreateForm = false;
       actionMsg = "Transfer created successfully.";
@@ -357,6 +519,14 @@
 
           <div class="p-5">
             <form onsubmit={handleCreateTransfer} class="space-y-4">
+            {#if errorMsg}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            {/if}
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label
@@ -368,6 +538,7 @@
                 <select
                   id="fromLoc"
                   bind:value={formData.from_location}
+                  onchange={handleFromLocationChange}
                   class="w-full px-4 py-3 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all"
                 >
                   <option value="">Select source location</option>
@@ -409,6 +580,87 @@
               </div>
             </div>
 
+            <!-- Stock bills (optional) -->
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                >Stock Bill No.
+                <span class="text-xs italic font-normal">(optional)</span></label
+              >
+              <div class="relative">
+                <button
+                  type="button"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    billDropdownOpen = !billDropdownOpen;
+                  }}
+                  class="w-full flex items-center justify-between gap-2 px-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
+                  aria-haspopup="listbox"
+                  aria-expanded={billDropdownOpen}
+                >
+                  {#if selectedBills.length === 0}
+                    <span class="text-muted-foreground truncate"
+                      >Select stock bills…</span
+                    >
+                  {:else}
+                    <span class="font-mono text-xs truncate"
+                      >{selectedBills
+                        .map((b) => b.batch_number)
+                        .join(", ")}</span
+                    >
+                  {/if}
+                  <ChevronDown
+                    class="w-4 h-4 text-muted-foreground shrink-0 transition-transform {billDropdownOpen
+                      ? 'rotate-180'
+                      : ''}"
+                  />
+                </button>
+                {#if billDropdownOpen}
+                  <div
+                    class="absolute z-30 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
+                  >
+                    {#if fromLocationBills.length === 0}
+                      <div
+                        class="p-3 text-sm text-muted-foreground text-center"
+                      >
+                        {formData.from_location
+                          ? "No bills for this location."
+                          : "No purchase bills yet."}
+                      </div>
+                    {:else}
+                      {#each fromLocationBills as b (b.id)}
+                        <label
+                          class="flex items-center gap-2.5 px-3.5 py-2 text-sm hover:bg-muted/60 cursor-pointer border-b border-border last:border-0"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedBatchIds.includes(b.id)}
+                            onchange={() => toggleBill(b)}
+                            class="accent-primary shrink-0"
+                          />
+                          <span class="font-mono text-xs font-medium"
+                            >{b.batch_number}</span
+                          >
+                          {#if b.vendor_name}
+                            <span
+                              class="text-muted-foreground text-xs truncate"
+                              >{b.vendor_name}</span
+                            >
+                          {/if}
+                        </label>
+                      {/each}
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+              {#if formData.from_location === ""}
+                <p class="mt-1 text-xs text-muted-foreground">
+                  Selecting a bill sets the from-location to the bill's
+                  location.
+                </p>
+              {/if}
+            </div>
+
             <!-- Items -->
             <div>
               <h4 class="text-sm font-medium text-muted-foreground mb-2">
@@ -419,6 +671,7 @@
                   {@const available = item.product_id
                     ? (stockAtLocation.get(item.product_id) ?? 0)
                     : 0}
+                  {@const short = item.billQty > 0 && available < item.billQty}
                   <div class="flex gap-2 items-start p-3 bg-muted rounded-lg">
                     <div class="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div class="flex gap-1.5 items-center min-w-0">
@@ -471,6 +724,10 @@
                                     </button>
                                   {/each}
                                 </div>
+                              {:else if formData.from_location && loadingStock}
+                                <div class="absolute z-20 top-full left-0 right-0 mt-1 bg-background border border-border rounded-lg shadow-lg p-3 text-sm text-muted-foreground text-center">
+                                  Loading stock…
+                                </div>
                               {:else if formData.from_location && !loadingStock}
                                 <div class="absolute z-20 top-full left-0 right-0 mt-1 bg-background border border-border rounded-lg shadow-lg p-3 text-sm text-muted-foreground text-center">
                                   {q
@@ -499,9 +756,11 @@
                           step="any"
                           max={available > 0 ? available : undefined}
                           placeholder="Qty"
-                          class="w-full px-3 py-2 text-sm bg-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring {available > 0
-                            ? 'pr-14'
-                            : ''}"
+                          class="w-full px-3 py-2 text-sm bg-background border rounded-lg outline-none focus:ring-2 transition-all {short
+                            ? 'border-destructive focus:ring-destructive/40 pr-14'
+                            : available > 0
+                              ? 'border-border focus:ring-ring pr-14'
+                              : 'border-border focus:ring-ring'}"
                           oninput={(e) => {
                             const num = Number(e.currentTarget.value);
                             if (
@@ -513,7 +772,13 @@
                             }
                           }}
                         />
-                        {#if available > 0}
+                        {#if short}
+                          <span
+                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-destructive font-medium pointer-events-none whitespace-nowrap"
+                          >
+                            / {available}
+                          </span>
+                        {:else if available > 0}
                           <span
                             class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground pointer-events-none whitespace-nowrap"
                           >
@@ -521,6 +786,13 @@
                           </span>
                         {/if}
                       </div>
+                      {#if item.billQty > 0 && available < item.billQty}
+                        <p class="text-xs text-destructive mt-1">
+                          {available === 0
+                            ? `Out of stock at this location (bill: ${item.billQty}).`
+                            : `Bill has ${item.billQty}, only ${available} available.`}
+                        </p>
+                      {/if}
                       <input
                         type="text"
                         bind:value={item.note}
@@ -609,13 +881,19 @@
             {#if row.status === "pending"}
               <div class="flex gap-2">
                 <button
-                  onclick={() => handleComplete(row.id)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleComplete(row.id);
+                  }}
                   class="flex items-center gap-1 px-3 py-1.5 text-xs bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
                 >
                   <CheckCircle class="w-3.5 h-3.5" /> Complete
                 </button>
                 <button
-                  onclick={() => handleCancel(row.id)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleCancel(row.id);
+                  }}
                   class="flex items-center gap-1 px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-muted transition-colors text-muted-foreground"
                 >
                   <XCircle class="w-3.5 h-3.5" /> Cancel
@@ -640,10 +918,128 @@
             { header: "Actions" },
           ]}
           cell={transferCell}
+          onrowclick={openTransferDetail}
           sortable
           paginated
           pageSize={20}
         />
       {/if}
     </Card>
+
+    <!-- ═══ Transfer Detail Modal ════════════════════════════════════════════ -->
+    {#if showTransferDetail}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeTransferDetail}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-30"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">
+                {transferDetail?.transfer_number || "Transfer"}
+              </h3>
+              <p class="text-sm text-muted-foreground">
+                {transferDetail?.from_location_name || ""}
+                {transferDetail ? " → " : ""}
+                {transferDetail?.to_location_name || ""}
+              </p>
+            </div>
+            <button
+              onclick={closeTransferDetail}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <div class="p-5">
+            {#if transferDetailLoading}
+              <LoadingSpinner />
+            {:else if transferDetailError}
+              <div class="text-center py-8 text-destructive">
+                <AlertCircle class="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p class="text-sm">{transferDetailError}</p>
+              </div>
+            {:else if transferDetail}
+              <div
+                class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground mb-4"
+              >
+                <span>
+                  Status:
+                  <span
+                    class="px-2 py-0.5 ml-1 rounded-full text-xs font-medium border {statusColors[
+                      transferDetail.status
+                    ] || ''}"
+                  >
+                    {transferDetail.status}
+                  </span>
+                </span>
+                <span>
+                  Date:
+                  <span class="text-foreground font-medium">
+                    {new Date(transferDetail.created).toLocaleString("en-GB", {
+                      day: "2-digit",
+                      month: "short",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                </span>
+                {#if transferDetail.notes}
+                  <span>
+                    Notes:
+                    <span class="text-foreground font-medium"
+                      >{transferDetail.notes}</span
+                    >
+                  </span>
+                {/if}
+                {#if transferDetail.batch_numbers.length > 0}
+                  <span>
+                    Stock bills:
+                    <span class="text-foreground font-medium font-mono"
+                      >{transferDetail.batch_numbers.join(", ")}</span
+                    >
+                  </span>
+                {/if}
+              </div>
+
+              {#snippet transferItemCell(row: any, column: any)}
+                {#if column.header === "Qty"}
+                  <span class="font-mono font-medium">{row.quantity}</span>
+                {:else if column.header === "Note"}
+                  <span
+                    class="text-muted-foreground max-w-40 truncate block"
+                    title={row.note}>{row.note || "—"}</span
+                  >
+                {:else}
+                  {row[column.accessor]}
+                {/if}
+              {/snippet}
+              <DataTable
+                data={transferDetail.items}
+                columns={[
+                  { header: "Product", accessor: "product_name" },
+                  { header: "SKU", accessor: "sku" },
+                  { header: "Qty", accessor: "quantity" },
+                  { header: "Note", accessor: "note" },
+                ]}
+                cell={transferItemCell}
+              />
+            {/if}
+          </div>
+        </div>
+      </div>
+    {/if}
 

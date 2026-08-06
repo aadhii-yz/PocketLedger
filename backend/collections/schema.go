@@ -663,6 +663,14 @@ func ensureStockTransfers(app core.App) error {
 			transferCol.Indexes = append(transferCol.Indexes, "CREATE UNIQUE INDEX IF NOT EXISTS idx_transfers_number ON {{stock_transfers}} (transfer_number)")
 			changed = true
 		}
+		if transferCol.Fields.GetByName("batch_ids") == nil {
+			transferCol.Fields.Add(&core.RelationField{
+				Name:         "batch_ids",
+				CollectionId: colId(app, "stock_batches"),
+				MaxSelect:    999,
+			})
+			changed = true
+		}
 		if changed {
 			return app.Save(transferCol)
 		}
@@ -699,6 +707,11 @@ func ensureStockTransfers(app core.App) error {
 		Values:    []string{"pending", "completed", "cancelled"},
 	})
 	col.Fields.Add(&core.TextField{Name: "notes"})
+	col.Fields.Add(&core.RelationField{
+		Name:         "batch_ids",
+		CollectionId: colId(app, "stock_batches"),
+		MaxSelect:    999,
+	})
 	col.Fields.Add(&core.RelationField{
 		Name:         "created_by",
 		CollectionId: colId(app, "users"),
