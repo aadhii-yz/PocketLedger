@@ -46,6 +46,7 @@
     notes: string;
     batch_ids: string[];
     batch_numbers: string[];
+    item_count: number;
     created: string;
   }
 
@@ -440,6 +441,26 @@
       await refreshTransfers();
     } catch (e: any) {
       errorMsg = e.message || "Failed to cancel transfer";
+    }
+  }
+
+  // Only empty transfers (all products deleted → items cascade-removed) can
+  // be deleted; the backend refuses anything with line items left.
+  async function handleDeleteTransfer(id: string) {
+    if (
+      !confirm(
+        "Delete this transfer? Its products were deleted, so it has no items left.",
+      )
+    )
+      return;
+    errorMsg = "";
+    actionMsg = "";
+    try {
+      await customFetch(`/transfers/${id}/delete`, { method: "POST" });
+      actionMsg = "Transfer deleted.";
+      await refreshTransfers();
+    } catch (e: any) {
+      errorMsg = e.message || "Failed to delete transfer";
     }
   }
 
@@ -878,7 +899,19 @@
           {:else if column.header === "Created"}
             <span class="text-muted-foreground">{new Date(row.created).toLocaleDateString("en-GB")}</span>
           {:else if column.header === "Actions"}
-            {#if row.status === "pending"}
+            {#if row.item_count === 0}
+              <!-- Empty transfer: products were deleted, items cascade-removed -->
+              <button
+                onclick={(e) => {
+                  e.stopPropagation();
+                  handleDeleteTransfer(row.id);
+                }}
+                class="flex items-center gap-1 px-3 py-1.5 text-xs bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
+                title="Delete (products were deleted — no items left)"
+              >
+                <Trash2 class="w-3.5 h-3.5" /> Delete
+              </button>
+            {:else if row.status === "pending"}
               <div class="flex gap-2">
                 <button
                   onclick={(e) => {

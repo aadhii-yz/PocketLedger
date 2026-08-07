@@ -135,6 +135,8 @@ func main() {
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 		g.POST("/transfers/{id}/cancel", handlers.CancelTransfer(app)).
 			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
+		g.POST("/transfers/{id}/delete", handlers.DeleteTransfer(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "stock_entry"))
 
 		// Stats
 		g.GET("/stats/dashboard", handlers.Dashboard(app)).

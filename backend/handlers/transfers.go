@@ -70,6 +70,23 @@ func ListTransfers(app core.App) func(*core.RequestEvent) error {
 			batchMap[b.Id] = b.GetString("batch_number")
 		}
 
+		// Line-item counts per transfer. A transfer missing from this map has
+		// zero items — its products were deleted and the cascade wiped the
+		// items, leaving an empty (orphaned) transfer.
+		type itemCountRow struct {
+			Transfer string `db:"transfer"`
+			Count    int    `db:"count"`
+		}
+		var itemCountRows []itemCountRow
+		itemCounts := make(map[string]int, len(records))
+		if err := app.DB().NewQuery(
+			"SELECT transfer, COUNT(*) AS count FROM stock_transfer_items GROUP BY transfer",
+		).All(&itemCountRows); err == nil {
+			for _, row := range itemCountRows {
+				itemCounts[row.Transfer] = row.Count
+			}
+		}
+
 		result := make([]map[string]any, 0, len(records))
 		for _, r := range records {
 			batchIDs := r.GetStringSlice("batch_ids")
@@ -90,6 +107,7 @@ func ListTransfers(app core.App) func(*core.RequestEvent) error {
 				"notes":              r.GetString("notes"),
 				"batch_ids":          batchIDs,
 				"batch_numbers":      batchNumbers,
+				"item_count":         itemCounts[r.Id],
 				"created_by":         r.GetString("created_by"),
 				"created":            r.GetString("created"),
 			})
@@ -496,5 +514,56 @@ func CancelTransfer(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
 		}
 		return e.JSON(http.StatusOK, map[string]string{"status": "cancelled"})
+	}
+}
+
+// DeleteTransfer removes an orphaned transfer header — one whose line items
+// were all cascade-deleted when their products were deleted (leaving an empty
+// transfer that can never be completed). Guarded: only transfers with zero
+// items can be deleted, so an intact transfer that still documents a stock
+// movement can never be removed.
+func DeleteTransfer(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		id := e.Request.PathValue("id")
+
+		err := app.RunInTransaction(func(txApp core.App) error {
+			transfer, err := txApp.FindRecordById("stock_transfers", id)
+			if err != nil {
+				return fmt.Errorf("transfer not found: %w", err)
+			}
+
+			var itemCount int
+			if err := txApp.DB().NewQuery(
+				"SELECT COUNT(*) FROM stock_transfer_items WHERE transfer = {:t}",
+			).Bind(dbx.Params{"t": id}).Row(&itemCount); err != nil {
+				return err
+			}
+			if itemCount > 0 {
+				return fmt.Errorf("transfer %s still has %d item(s) — cannot delete an intact transfer",
+					transfer.GetString("transfer_number"), itemCount)
+			}
+
+			number := transfer.GetString("transfer_number")
+			if err := txApp.Delete(transfer); err != nil {
+				return err
+			}
+
+			if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
+				logRec := core.NewRecord(logsCol)
+				logRec.Set("level", "INFO")
+				logRec.Set("message", fmt.Sprintf("POST /api/custom/transfers/%s/delete — %s deleted (empty)", id, number))
+				logRec.Set("status_code", 200)
+				logRec.Set("details", "Transfer had no line items — products were deleted")
+				logRec.Set("source", "stock")
+				logRec.Set("user_id", e.Auth.Id)
+				_ = txApp.Save(logRec)
+			}
+			return nil
+		})
+
+		if err != nil {
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+		}
+		return e.JSON(http.StatusOK, map[string]string{"status": "deleted"})
 	}
 }

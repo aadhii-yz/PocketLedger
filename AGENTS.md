@@ -19,7 +19,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 
 - **Schema is self-healing, not migrated.** `collections.CreateCollections` runs at every startup; each `ensure*` function uses a two-branch pattern: if the collection exists, add missing fields/indexes and tighten rules; if not, create fresh. `EnsureDefaultLocations` runs after to back-fill rows (created timestamps, location defaults). Adding a field or index means editing **both** branches.
 - **`created` timestamps are not automatic.** PocketBase v0.39.x only creates a physical `created` column when a collection has an explicit `&core.AutodateField{Name: "created", OnCreate: true}`. Without it, any filter/sort on `created` fails with "unknown field". Always add it in both branches when a collection needs chronological queries, and back-fill existing rows.
-- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (27 routes):
+- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (28 routes):
 
 | Method | Path | Roles |
 |---|---|---|
@@ -46,6 +46,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 | POST | `/transfers/create` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/complete` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/cancel` | admin, manager, stock_entry |
+| POST | `/transfers/{id}/delete` | admin, manager, stock_entry — **empty transfers only** (line items all cascade-deleted when their products were deleted; the handler refuses any transfer that still has items) |
 | GET | `/stats/dashboard` | all (auth) |
 | GET | `/users` | admin, manager |
 | POST | `/logs` | all (auth) |
@@ -53,7 +54,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 
 Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it for the all-shops aggregate (manager overview), pass a location ID for the per-shop stats page. `GET /transfers` accepts optional `?status=`, `?from_location=`, `?to_location=` filters.
 
-- **Writes are transactional.** `CreateBill`, `DeleteBill`, `AdjustStock`, `CreateTransfer`, `CompleteTransfer`, `CancelTransfer` run in `app.RunInTransaction`; the `system_logs` record is written inside the same tx (`txApp.Save`) so it rolls back with the operation. Logs older than 90 days are pruned at startup.
+- **Writes are transactional.** `CreateBill`, `DeleteBill`, `AdjustStock`, `CreateTransfer`, `CompleteTransfer`, `CancelTransfer`, `DeleteTransfer` run in `app.RunInTransaction`; the `system_logs` record is written inside the same tx (`txApp.Save`) so it rolls back with the operation. Logs older than 90 days are pruned at startup.
 - **Stock integrity.** `stock_movements` is the audit source of truth. `sale`/`transfer_in`/`transfer_out` movements are written only by the billing/transfer handlers; `POST /stock/adjust` accepts only `purchase|adjustment`; thresholds are set only via `POST /stock/threshold`. There is now a DB-level unique index on `stock(product, location)`.
 - **Pre-delete hooks** (`main.go`): deleting a `product` **cascades** to `stock`, `stock_movements`, `bill_items`, `stock_transfer_items`; deleting a `location` referenced by stock, bills, or transfers is **blocked**.
 - **Raw SQL** always uses `dbx.Params` binding — never string-concatenate user input. `services/stats.go` runs raw SQL for dashboard/low-stock queries; `services.NextBillNumber`/`NextTransferNumber` produce `INV-%04d`/`TRF-%04d` with retry loops on unique collisions (not gap-safe under concurrency — acceptable for single-store).
