@@ -157,8 +157,18 @@ func UpdateStockThreshold(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusNotFound, map[string]string{"message": "stock record not found"})
 		}
 
-		stock.Set("low_stock_threshold", req.Threshold)
-		if err := app.Save(stock); err != nil {
+		// Update via raw SQL instead of app.Save: quantity is Required (non-zero)
+		// in the schema, so a stock record sitting at 0 (out of stock) would fail
+		// record-level validation even though this endpoint only touches the
+		// threshold.
+		if _, err := app.DB().NewQuery(`
+			UPDATE stock
+			SET low_stock_threshold = {:threshold}
+			WHERE id = {:id}
+		`).Bind(dbx.Params{
+			"threshold": req.Threshold,
+			"id":        stock.Id,
+		}).Execute(); err != nil {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 

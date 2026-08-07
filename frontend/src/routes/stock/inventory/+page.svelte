@@ -145,8 +145,12 @@
   }
 
   // ── Reorder threshold editing ───────────────────────────────────────────────
-  let editingThreshold = $state<string | null>(null);
-  let thresholdEditValue = $state("");
+  let showThresholdModal = $state(false);
+  let thresholdModalProduct = $state<{ id: string; name: string; sku: string } | null>(null);
+  let thresholdModalLocations = $state<
+    { stockId: string; locationName: string; quantity: number; lowStockThreshold: number; low: boolean }[]
+  >([]);
+  let thresholdModalSelected = $state<string[]>([]);
   let savingThreshold = $state(false);
   let userRole = $derived(pb.authStore.record?.role || "");
   let canEditThreshold = $derived(userRole === "admin" || userRole === "manager" || userRole === "stock_entry");
@@ -853,6 +857,15 @@
               r.locations.map((l: any) => `${l.locationName}:${l.quantity}`).join(", "),
             sortable: true,
           },
+          {
+            header: "Reorder At",
+            accessor: (r: any) =>
+              r.locations.reduce(
+                (max: number, l: any) => Math.max(max, l.lowStockThreshold),
+                0,
+              ),
+            sortable: true,
+          },
           { header: "Price", accessor: "sellingPrice", sortable: true },
           { header: "Actions" },
         ];
@@ -927,19 +940,83 @@
 
   // Pagination handled by DataTable component
 
-  // ── Reorder threshold save ─────────────────────────────────────────────────
-  async function saveThreshold(stockId: string) {
-    if (!stockId || thresholdEditValue === "") return;
+  // ── Reorder threshold popup ────────────────────────────────────────────────
+  function openThresholdModal(row: StockProduct) {
+    const locs = products.filter((p) => p.id === row.id && p.stockId !== "");
+    if (locs.length === 0) return;
+    thresholdModalProduct = { id: row.id, name: row.name, sku: row.sku };
+    thresholdModalLocations = locs.map((l) => ({
+      stockId: l.stockId,
+      locationName: l.locationName,
+      quantity: l.quantity,
+      lowStockThreshold: l.lowStockThreshold,
+      low: l.lowStockThreshold > 0 && l.quantity <= l.lowStockThreshold,
+    }));
+    // Pre-select every location that already has a reorder level; on save,
+    // unselected locations are reset to 0.
+    thresholdModalSelected = locs
+      .filter((l) => l.lowStockThreshold > 0)
+      .map((l) => l.stockId);
+    showThresholdModal = true;
+    errorMsg = "";
+  }
+
+  function toggleThresholdLocation(stockId: string) {
+    thresholdModalSelected = thresholdModalSelected.includes(stockId)
+      ? thresholdModalSelected.filter((s) => s !== stockId)
+      : [...thresholdModalSelected, stockId];
+  }
+
+  function closeThresholdModal() {
+    showThresholdModal = false;
+    thresholdModalProduct = null;
+    thresholdModalLocations = [];
+    thresholdModalSelected = [];
+    errorMsg = "";
+  }
+
+  async function saveThreshold() {
+    if (!thresholdModalProduct) return;
+    if (thresholdModalSelected.length === 0) {
+      errorMsg = "Select at least one location";
+      return;
+    }
+    // Empty input means no reorder level (0); anything else must be a
+    // non-negative number.
+    const valueOf = (loc: (typeof thresholdModalLocations)[number]) => {
+      const raw: string | number = loc.lowStockThreshold as string | number;
+      if (raw === "" || raw === null || raw === undefined) return 0;
+      const value = Number(raw);
+      if (Number.isNaN(value) || value < 0) {
+        errorMsg = `Reorder level for ${loc.locationName} must be a non-negative number`;
+        return null;
+      }
+      return value;
+    };
+    // Every location is written: selected ones get their input, unselected
+    // ones are reset to 0.
+    const values = new Map<string, number>();
+    for (const loc of thresholdModalLocations) {
+      const value = thresholdModalSelected.includes(loc.stockId)
+        ? valueOf(loc)
+        : 0;
+      if (value === null) return;
+      values.set(loc.stockId, value);
+    }
     savingThreshold = true;
     errorMsg = "";
     try {
-      await customFetch("/stock/threshold", {
-        method: "POST",
-        body: JSON.stringify({ stock_id: stockId, low_stock_threshold: Number(thresholdEditValue) }),
-      });
-      const product = products.find(p => p.stockId === stockId);
-      if (product) product.lowStockThreshold = Number(thresholdEditValue);
-      editingThreshold = null;
+      for (const loc of thresholdModalLocations) {
+        await customFetch("/stock/threshold", {
+          method: "POST",
+          body: JSON.stringify({ stock_id: loc.stockId, low_stock_threshold: values.get(loc.stockId) ?? 0 }),
+        });
+      }
+      for (const loc of thresholdModalLocations) {
+        const product = products.find((p) => p.stockId === loc.stockId);
+        if (product) product.lowStockThreshold = values.get(loc.stockId) ?? 0;
+      }
+      closeThresholdModal();
     } catch (e: any) {
       errorMsg = e.message || "Failed to update reorder threshold";
     } finally {
@@ -1056,6 +1133,30 @@
                 {/each}
               {/if}
             </div>
+          {:else if column.header === "Reorder At"}
+            <div class="flex items-center gap-2">
+              <span class="text-sm text-muted-foreground">
+                {row.locations.length === 0
+                  ? "—"
+                  : row.locations
+                      .map((l: any) =>
+                        l.lowStockThreshold > 0 ? l.lowStockThreshold : "—",
+                      )
+                      .join(", ")}
+              </span>
+              {#if canEditThreshold && row.stockId}
+                <button
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    openThresholdModal(row);
+                  }}
+                  class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
+                  title="Edit reorder level"
+                >
+                  <Edit class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
           {:else if column.header === "Category"}
             <span class="px-2 py-1 bg-muted rounded text-sm">{row.category}</span>
           {:else if column.header === "SKU"}
@@ -1142,49 +1243,18 @@
           </div>
         {:else if column.header === "Reorder At"}
           {#if canEditThreshold && row.stockId}
-            {#if editingThreshold === row.stockId}
-              <div class="flex items-center gap-1">
-                <input
-                  type="number"
-                  bind:value={thresholdEditValue}
-                  onkeydown={(e) => {
-                    if (e.key === "Enter") saveThreshold(row.stockId);
-                    if (e.key === "Escape") editingThreshold = null;
-                  }}
-                  class="w-16 px-2 py-1 text-sm border border-border rounded outline-none focus:ring-1 focus:ring-ring"
-                  min="0"
-                  autofocus
-                />
-                <button
-                  onclick={() => saveThreshold(row.stockId)}
-                  disabled={savingThreshold}
-                  class="p-1 text-green-600 hover:bg-green-50 rounded transition-colors"
-                  aria-label="Save threshold"
-                >
-                  <Check class="w-4 h-4" />
-                </button>
-                <button
-                  onclick={() => (editingThreshold = null)}
-                  class="p-1 text-muted-foreground hover:bg-muted rounded transition-colors"
-                  aria-label="Cancel"
-                >
-                  <X class="w-4 h-4" />
-                </button>
-              </div>
-            {:else}
-              <div class="flex items-center gap-2">
-                <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
-                  {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
-                </span>
-                <button
-                  onclick={() => { editingThreshold = row.stockId; thresholdEditValue = String(row.lowStockThreshold || 0); }}
-                  class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
-                  title="Edit low stock threshold"
-                >
-                  <Edit class="w-3.5 h-3.5" />
-                </button>
-              </div>
-            {/if}
+            <div class="flex items-center gap-2">
+              <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
+                {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
+              </span>
+              <button
+                onclick={(e) => { e.stopPropagation(); openThresholdModal(row); }}
+                class="p-1.5 text-primary hover:bg-primary/10 rounded-lg transition-colors border border-border"
+                title="Edit reorder level"
+              >
+                <Edit class="w-3.5 h-3.5" />
+              </button>
+            </div>
           {:else}
             <span class="text-sm {row.lowStockThreshold > 0 && row.quantity <= row.lowStockThreshold ? 'text-yellow-600 font-medium' : 'text-muted-foreground'}">
               {row.lowStockThreshold > 0 ? row.lowStockThreshold : "—"}
@@ -1927,6 +1997,135 @@
                 {adjustSaving ? "Saving…" : "Save Adjustment"}
               </Button>
               <Button type="button" variant="outline" onclick={closeAdjustModal}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    {/if}
+
+    <!-- ═══ Reorder Level Modal ══════════════════════════════════════════════ -->
+    {#if showThresholdModal}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeThresholdModal}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-md bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="flex items-center justify-between px-5 py-4 border-b border-border"
+          >
+            <div>
+              <h3 class="text-lg font-semibold">Set Reorder Level</h3>
+              <p class="text-sm text-muted-foreground truncate max-w-72">
+                {thresholdModalProduct?.name}
+                {#if thresholdModalProduct?.sku}
+                  <span class="font-mono"> · {thresholdModalProduct.sku}</span>
+                {/if}
+              </p>
+            </div>
+            <button
+              onclick={closeThresholdModal}
+              class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              saveThreshold();
+            }}
+            class="p-5 space-y-4"
+          >
+            {#if errorMsg}
+              <div
+                class="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+              >
+                <AlertCircle class="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            {/if}
+
+            <!-- Locations with per-location reorder inputs -->
+            <div>
+              <label
+                class="block mb-1.5 text-sm text-muted-foreground"
+                for="thresholdLocations"
+                >Locations <span class="text-destructive">*</span></label
+              >
+              <div
+                id="thresholdLocations"
+                class="border border-border rounded-lg overflow-hidden"
+              >
+                <div
+                  class="px-4 py-2 bg-muted/50 border-b border-border text-xs font-medium text-muted-foreground flex items-center gap-3"
+                >
+                  <span class="w-4 shrink-0"></span>
+                  <span class="flex-1">Location</span>
+                  <span class="w-12 text-right shrink-0">Qty</span>
+                  <span class="w-20 text-right shrink-0">Reorder At</span>
+                </div>
+                <div class="divide-y divide-border max-h-60 overflow-y-auto">
+                  {#each thresholdModalLocations as loc (loc.stockId)}
+                    <div class="flex items-center gap-3 px-4 py-2.5">
+                      <input
+                        type="checkbox"
+                        checked={thresholdModalSelected.includes(loc.stockId)}
+                        onchange={() => toggleThresholdLocation(loc.stockId)}
+                        aria-label={`Select ${loc.locationName}`}
+                        class="w-4 h-4 accent-primary shrink-0"
+                      />
+                      <span class="flex-1 text-sm font-medium truncate"
+                        >{loc.locationName}</span
+                      >
+                      <span
+                        class="w-12 text-right text-sm font-semibold shrink-0 {loc.quantity === 0
+                          ? 'text-destructive'
+                          : loc.low
+                            ? 'text-yellow-600'
+                            : 'text-green-600'}"
+                      >
+                        {loc.quantity}
+                      </span>
+                      <input
+                        type="number"
+                        bind:value={loc.lowStockThreshold}
+                        min="0"
+                        placeholder="0"
+                        aria-label={`Reorder at for ${loc.locationName}`}
+                        class="w-20 px-2 py-1.5 text-sm bg-input-background border border-border rounded outline-none focus:ring-1 focus:ring-ring text-right shrink-0"
+                      />
+                    </div>
+                  {/each}
+                </div>
+              </div>
+              <p class="mt-1.5 text-xs text-muted-foreground">
+                {thresholdModalSelected.length} of
+                {thresholdModalLocations.length}
+                location{thresholdModalLocations.length === 1 ? "" : "s"}
+                selected
+              </p>
+            </div>
+
+            <div class="flex gap-3 pt-1">
+              <Button
+                type="submit"
+                disabled={savingThreshold || thresholdModalSelected.length === 0}
+              >
+                {savingThreshold ? "Saving…" : "Save"}
+              </Button>
+              <Button type="button" variant="outline" onclick={closeThresholdModal}>
                 Cancel
               </Button>
             </div>
