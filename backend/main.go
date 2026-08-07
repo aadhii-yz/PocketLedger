@@ -22,7 +22,7 @@ func main() {
 	// are also cleaned up to avoid dangling references.
 	app.OnRecordDelete("products").BindFunc(func(e *core.RecordEvent) error {
 		id := e.Record.Id
-		for _, table := range []string{"stock", "stock_movements", "bill_items", "stock_transfer_items"} {
+		for _, table := range []string{"stock", "stock_movements", "bill_items", "bill_return_items", "stock_transfer_items"} {
 			if _, err := app.DB().NewQuery("DELETE FROM " + table + " WHERE product = {:id}").
 				Bind(dbx.Params{"id": id}).Execute(); err != nil {
 				return err
@@ -85,6 +85,8 @@ func main() {
 			BindFunc(middleware.RequireRole("admin", "manager", "pos"))
 		g.POST("/bills/delete/{id}", handlers.DeleteBill(app)).
 			BindFunc(middleware.RequireRole("admin", "manager"))
+		g.POST("/bills/return", handlers.ReturnBill(app)).
+			BindFunc(middleware.RequireRole("admin", "manager", "pos"))
 
 		// Locations
 		g.GET("/locations", handlers.ListLocations(app)).

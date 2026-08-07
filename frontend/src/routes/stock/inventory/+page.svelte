@@ -34,7 +34,6 @@
     firstError,
   } from "$lib/schemas";
   import { onMount } from "svelte";
-  import { slide } from "svelte/transition";
 
   import { Store, Receipt, Truck, Trash2 } from "lucide-svelte";
 
@@ -1031,6 +1030,7 @@
     adjustment: "text-blue-600 bg-blue-50",
     transfer_in: "text-cyan-600 bg-cyan-50",
     transfer_out: "text-orange-600 bg-orange-50",
+    return: "text-purple-600 bg-purple-50",
   };
 </script>
 
@@ -1392,78 +1392,100 @@
       {/if}
     </Card>
 
-    <!-- Movement History Panel -->
+    <!-- ═══ Movement History Modal ══════════════════════════════════════════ -->
     {#if selectedMovProduct}
-      <div transition:slide={{ duration: 300 }}>
-        <Card class="mb-6 border-primary/20">
-          <div class="flex items-center justify-between mb-4">
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        role="presentation"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        onclick={closeMovements}
+      >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="w-full max-w-5xl max-h-[90vh] overflow-y-auto bg-background rounded-xl shadow-2xl"
+          onclick={(e) => e.stopPropagation()}
+        >
+          <div
+            class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-30"
+          >
             <div class="flex items-center gap-2">
-              <History class="w-5 h-5 text-primary" />
-              <h3 class="text-lg font-medium">
-                Movement History — {selectedMovProduct.name}
-              </h3>
-              {#if selectedMovProduct.locationName !== "—"}
-                <span class="px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs">{selectedMovProduct.locationName}</span>
-              {/if}
+              <History class="w-5 h-5 text-primary shrink-0" />
+              <div>
+                <h3 class="text-lg font-semibold">Movement History</h3>
+                <p class="text-sm text-muted-foreground truncate max-w-72">
+                  {selectedMovProduct.name}
+                  {#if selectedMovProduct.locationName !== "—"}
+                    <span
+                      class="ml-1 px-2 py-0.5 bg-blue-50 text-blue-700 rounded text-xs"
+                      >{selectedMovProduct.locationName}</span
+                    >
+                  {/if}
+                </p>
+              </div>
             </div>
             <button
               onclick={closeMovements}
               class="p-2 hover:bg-muted rounded-lg transition-colors"
+              aria-label="Close"
             >
               <X class="w-4 h-4 text-muted-foreground" />
             </button>
           </div>
 
-          {#if movementsLoading}
-            <LoadingSpinner />
-          {:else if movementsError}
-            <div class="text-center py-8 text-destructive">
-              <History class="w-8 h-8 mx-auto mb-2 opacity-50" />
-              <p class="text-sm">{movementsError}</p>
-            </div>
-          {:else if movements.length === 0}
-            <div class="text-center py-8 text-muted-foreground">
-              <History class="w-8 h-8 mx-auto mb-2 opacity-30" />
-              <p class="text-sm">No movements recorded for this product.</p>
-            </div>
-          {:else}
-            {#snippet movCell(row: any, column: any)}
-              {#if column.header === "Date"}
-                <span class="text-xs text-muted-foreground whitespace-nowrap">
-                  {new Date(row.created).toLocaleString("en-GB", {
-                    day: "2-digit", month: "short", year: "numeric",
-                    hour: "2-digit", minute: "2-digit"
-                  })}
-                </span>
-              {:else if column.header === "Type"}
-                <span class="px-2 py-0.5 rounded text-xs font-medium {movementColors[row.type] || 'bg-gray-50 text-gray-600'}">
-                  {row.type.replace(/_/g, " ")}
-                </span>
-              {:else if column.header === "Qty"}
-                <span class="font-mono font-medium {row.quantity > 0 ? 'text-green-600' : row.quantity < 0 ? 'text-red-600' : ''}">
-                  {row.quantity > 0 ? "+" : ""}{row.quantity}
-                </span>
-              {:else if column.header === "Note"}
-                <span class="text-muted-foreground max-w-40 truncate block" title={row.note}>{row.note}</span>
-              {:else}
-                {row[column.accessor]}
-              {/if}
-            {/snippet}
-            <DataTable
-              data={movements}
-              columns={[
-                { header: "Date", accessor: "created", sortable: true },
-                { header: "Type", accessor: "type", sortable: true },
-                { header: "Qty", accessor: "quantity", sortable: true },
-                { header: "Location", accessor: "location", sortable: true },
-                { header: "Reference", accessor: "reference", sortable: true },
-                { header: "Note", accessor: "note" },
-              ]}
-              cell={movCell}
-              sortable
-            />
-          {/if}
-        </Card>
+          <div class="p-5">
+            {#if movementsLoading}
+              <LoadingSpinner />
+            {:else if movementsError}
+              <div class="text-center py-8 text-destructive">
+                <History class="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p class="text-sm">{movementsError}</p>
+              </div>
+            {:else if movements.length === 0}
+              <div class="text-center py-8 text-muted-foreground">
+                <History class="w-8 h-8 mx-auto mb-2 opacity-30" />
+                <p class="text-sm">No movements recorded for this product.</p>
+              </div>
+            {:else}
+              {#snippet movCell(row: any, column: any)}
+                {#if column.header === "Date"}
+                  <span class="text-xs text-muted-foreground whitespace-nowrap">
+                    {new Date(row.created).toLocaleString("en-GB", {
+                      day: "2-digit", month: "short", year: "numeric",
+                      hour: "2-digit", minute: "2-digit"
+                    })}
+                  </span>
+                {:else if column.header === "Type"}
+                  <span class="px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap {movementColors[row.type] || 'bg-gray-50 text-gray-600'}">
+                    {row.type.replace(/_/g, " ")}
+                  </span>
+                {:else if column.header === "Qty"}
+                  <span class="font-mono font-medium {row.quantity > 0 ? 'text-green-600' : row.quantity < 0 ? 'text-red-600' : ''}">
+                    {row.quantity > 0 ? "+" : ""}{row.quantity}
+                  </span>
+                {:else if column.header === "Note"}
+                  <span class="text-muted-foreground max-w-40 truncate block" title={row.note}>{row.note}</span>
+                {:else}
+                  {row[column.accessor]}
+                {/if}
+              {/snippet}
+              <DataTable
+                data={movements}
+                columns={[
+                  { header: "Date", accessor: "created", sortable: true },
+                  { header: "Type", accessor: "type", sortable: true },
+                  { header: "Qty", accessor: "quantity", sortable: true },
+                  { header: "Location", accessor: "location", sortable: true },
+                  { header: "Reference", accessor: "reference", sortable: true },
+                  { header: "Note", accessor: "note" },
+                ]}
+                cell={movCell}
+                sortable
+              />
+            {/if}
+          </div>
+        </div>
       </div>
     {/if}
 

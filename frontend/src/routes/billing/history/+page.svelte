@@ -11,11 +11,14 @@
     AlertCircle,
     RefreshCw,
     Printer,
+    Search,
+    Undo2,
   } from "lucide-svelte";
   import { pb } from "$lib/pb";
   import { printReceipt, loadPrintSettings } from "$lib/print";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
+  import ReturnModal from "./ReturnModal.svelte";
 
   interface ShopOption {
     id: string;
@@ -47,6 +50,8 @@
     notes: string;
     created: string;
     items?: BillItem[];
+    returnedByItem?: Record<string, number>;
+    returnedAmount?: number;
     loadingItems?: boolean;
     expanded?: boolean;
   }
@@ -62,6 +67,10 @@
   let page = $state(1);
   let totalPages = $state(1);
   let perPage = $state(10);
+  let searchTerm = $state("");
+  let searchTimer: ReturnType<typeof setTimeout> | null = null;
+  let returnBill = $state<Bill | null>(null);
+  let successMsg = $state("");
 
   const paymentIcons: Record<string, typeof Receipt> = {
     cash: Banknote,
@@ -82,8 +91,14 @@
   async function loadBills(shopId: string, pageNum = 1) {
     loading = true;
     errorMsg = "";
+    successMsg = "";
     bills = [];
     try {
+      let filter = `shop = "${shopId}"`;
+      const term = searchTerm.trim();
+      if (term) {
+        filter += ` && bill_number ~ "${term.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+      }
       const mapBill = (b: any) => ({
         id: b.id,
         bill_number: b.bill_number,
@@ -102,7 +117,7 @@
       });
       if (perPage === 0) {
         const result = await pb.collection("bills").getFullList({
-          filter: `shop = "${shopId}"`,
+          filter,
           sort: "-created",
           expand: "shop",
         });
@@ -111,7 +126,7 @@
         page = 1;
       } else {
         const result = await pb.collection("bills").getList(pageNum, perPage, {
-          filter: `shop = "${shopId}"`,
+          filter,
           sort: "-created",
           expand: "shop",
         });
@@ -159,9 +174,25 @@
         discount_amount: r.discount_amount || 0,
         line_total: r.line_total,
       }));
+      // Already-returned quantity per bill_item (for line badges) and the
+      // total refunded money (for the After Return summary).
+      let returnedByItem: Record<string, number> = {};
+      let returnedAmount = 0;
+      try {
+        const returns = await pb.collection("bill_return_items").getFullList({
+          filter: `bill = "${bill.id}"`,
+          sort: "created",
+        });
+        for (const r of returns as any[]) {
+          returnedByItem[r.bill_item] = (returnedByItem[r.bill_item] || 0) + r.quantity;
+          returnedAmount += r.refund_amount || 0;
+        }
+      } catch {
+        // Non-fatal — return badges just won't show.
+      }
       bills = bills.map((b) =>
         b.id === bill.id
-          ? { ...b, items, expanded: true, loadingItems: false }
+          ? { ...b, items, returnedByItem, returnedAmount, expanded: true, loadingItems: false }
           : b,
       );
     } catch {
@@ -179,6 +210,25 @@
       shopName = shop?.name || "";
       await loadBills(shopId);
     }
+  }
+
+  function onSearchInput() {
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (selectedShopId) loadBills(selectedShopId, 1);
+    }, 300);
+  }
+
+  function openReturnModal(bill: Bill) {
+    returnBill = bill;
+  }
+
+  async function handleReturned(refundTotal: number, billNumber: string) {
+    returnBill = null;
+    await loadBills(selectedShopId, page);
+    const b = bills.find((x) => x.bill_number === billNumber);
+    if (b) await toggleBill(b);
+    successMsg = `Return processed — ₹${Math.round(refundTotal).toLocaleString()} refunded for ${billNumber}`;
   }
 
   onMount(() => {
@@ -304,6 +354,35 @@
       </div>
     {/if}
 
+    {#if successMsg}
+      <div class="flex items-center gap-2 p-3 mb-4 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
+        <Undo2 class="w-4 h-4 shrink-0" />
+        {successMsg}
+      </div>
+    {/if}
+
+    {#if selectedShopId}
+      <Card class="mb-4">
+        <div class="flex items-center gap-3">
+          <Search class="w-5 h-5 text-primary shrink-0" />
+          <div class="flex-1">
+            <label for="billSearch" class="block text-xs text-muted-foreground mb-1">Search Bill Number</label>
+            <input
+              id="billSearch"
+              type="text"
+              placeholder="e.g. INV-0042"
+              value={searchTerm}
+              oninput={(e) => {
+                searchTerm = (e.target as HTMLInputElement).value;
+                onSearchInput();
+              }}
+              class="w-full px-3 py-2 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring text-sm"
+            />
+          </div>
+        </div>
+      </Card>
+    {/if}
+
     {#if !selectedShopId && userRole !== "pos"}
       <Card>
         <div class="text-center py-16">
@@ -322,7 +401,9 @@
       <Card>
         <div class="text-center py-16">
           <Receipt class="w-16 h-16 mx-auto mb-4 opacity-20" />
-          <p class="text-lg text-muted-foreground">No bills found</p>
+          <p class="text-lg text-muted-foreground">
+            {searchTerm.trim() ? "No bills match your search" : "No bills found"}
+          </p>
         </div>
       </Card>
     {:else}
@@ -408,11 +489,23 @@
                     </thead>
                     <tbody class="divide-y divide-border">
                       {#each bill.items as item (item.id)}
+                        {@const returnedQty = bill.returnedByItem?.[item.id] || 0}
+                        {@const netTotal =
+                          returnedQty > 0
+                            ? Math.max(0, item.line_total * (1 - returnedQty / item.quantity))
+                            : item.line_total}
                         <tr>
                           <td class="py-1.5 pr-2">
                             {item.product_name}
                             {#if item.tax_rate > 0}
                               <span class="text-xs text-muted-foreground ml-1">+{item.tax_rate}% tax</span>
+                            {/if}
+                            {#if returnedQty > 0}
+                              <span class="text-xs px-1.5 py-0.5 rounded-full bg-purple-100 text-purple-700 ml-1">
+                                {returnedQty >= item.quantity
+                                  ? "Fully Returned"
+                                  : `Returned ${returnedQty}`}
+                              </span>
                             {/if}
                           </td>
                           <td class="py-1.5 text-center">{item.quantity}</td>
@@ -433,7 +526,18 @@
                               {/if}
                             </td>
                           {/if}
-                          <td class="py-1.5 text-right font-medium">₹{Math.round(item.line_total).toLocaleString()}</td>
+                          <td class="py-1.5 text-right font-medium whitespace-nowrap">
+                            {#if returnedQty > 0}
+                              <span class="line-through text-muted-foreground font-normal">
+                                ₹{Math.round(item.line_total).toLocaleString()}
+                              </span>
+                              <span class="ml-1.5 text-primary font-semibold">
+                                ₹{Math.round(netTotal).toLocaleString()}
+                              </span>
+                            {:else}
+                              ₹{Math.round(item.line_total).toLocaleString()}
+                            {/if}
+                          </td>
                         </tr>
                       {/each}
                     </tbody>
@@ -456,19 +560,36 @@
                       <span>Grand Total</span>
                       <span class="text-primary">₹{Math.round(bill.grand_total).toLocaleString()}</span>
                     </div>
+                    {#if (bill.returnedAmount || 0) > 0}
+                      <div class="flex justify-between font-semibold text-base">
+                        <span>After Return</span>
+                        <span class="text-primary font-bold">
+                          ₹{Math.round(Math.max(0, bill.grand_total - (bill.returnedAmount || 0))).toLocaleString()}
+                        </span>
+                      </div>
+                    {/if}
                   </div>
 
                   {#if bill.notes}
                     <p class="mt-2 text-xs text-muted-foreground italic">Note: {bill.notes}</p>
                   {/if}
 
-                  <div class="mt-3 pt-3 border-t border-border">
+                  <div class="mt-3 pt-3 border-t border-border flex items-center gap-5">
                     <button
                       onclick={() => handlePrintBill(bill)}
                       class="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors"
                     >
                       <Printer class="w-4 h-4" />
                       Print Receipt
+                    </button>
+                    <button
+                      onclick={() => openReturnModal(bill)}
+                      disabled={bill.payment_status !== "paid"}
+                      title={bill.payment_status !== "paid" ? "Only paid bills can be returned" : "Return items"}
+                      class="flex items-center gap-2 text-sm text-destructive hover:text-destructive/80 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Undo2 class="w-4 h-4" />
+                      Return Items
                     </button>
                   </div>
                 </div>
@@ -502,5 +623,14 @@
           >Next</button>
         </div>
       {/if}
+    {/if}
+
+    {#if returnBill}
+      <ReturnModal
+        bill={returnBill}
+        shopName={shopName}
+        onClose={() => (returnBill = null)}
+        onReturned={handleReturned}
+      />
     {/if}
 

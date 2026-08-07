@@ -19,6 +19,8 @@ func CreateCollections(app core.App) error {
 		ensureStockMovements,
 		ensureBills,
 		ensureBillItems,
+		ensureBillReturns,
+		ensureBillReturnItems,
 		ensureSystemLogs,
 		ensureStockTransfers,
 		ensureStockTransferItems,
@@ -393,7 +395,7 @@ func ensureStockMovements(app core.App) error {
 			Name:      "type",
 			Required:  true,
 			MaxSelect: 1,
-			Values:    []string{"purchase", "sale", "adjustment", "transfer_in", "transfer_out"},
+			Values:    []string{"purchase", "sale", "adjustment", "transfer_in", "transfer_out", "return"},
 		})
 		col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
 		col.Fields.Add(&core.TextField{Name: "reference"})
@@ -442,7 +444,7 @@ func ensureStockMovements(app core.App) error {
 			for _, v := range sf.Values {
 				existing[v] = true
 			}
-			for _, v := range []string{"transfer_in", "transfer_out"} {
+			for _, v := range []string{"transfer_in", "transfer_out", "return"} {
 				if !existing[v] {
 					sf.Values = append(sf.Values, v)
 					changed = true
@@ -619,6 +621,98 @@ func ensureBillItems(app core.App) error {
 	col.Fields.Add(&core.NumberField{Name: "discount_percent"})
 	col.Fields.Add(&core.NumberField{Name: "discount_amount"})
 	col.Fields.Add(&core.NumberField{Name: "line_total", Required: true})
+	return app.Save(col)
+}
+
+func ensureBillReturns(app core.App) error {
+	if _, err := app.FindCollectionByNameOrId("bill_returns"); err == nil {
+		return nil
+	}
+	editRule := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'pos'"
+	col := core.NewBaseCollection("bill_returns")
+	col.ListRule = new("@request.auth.id != ''")
+	col.ViewRule = new("@request.auth.id != ''")
+	col.CreateRule = new(editRule)
+	col.UpdateRule = new("@request.auth.role = 'admin'")
+	col.DeleteRule = new("@request.auth.role = 'admin'")
+	col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	col.Fields.Add(&core.RelationField{
+		Name:         "bill",
+		Required:     true,
+		CollectionId: colId(app, "bills"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.RelationField{
+		Name:         "shop",
+		Required:     true,
+		CollectionId: colId(app, "locations"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.SelectField{
+		Name:      "payment_method",
+		MaxSelect: 1,
+		Values:    []string{"cash", "card", "upi", "credit"},
+	})
+	col.Fields.Add(&core.NumberField{Name: "refund_total", Required: true})
+	col.Fields.Add(&core.RelationField{
+		Name:         "created_by",
+		CollectionId: colId(app, "users"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.TextField{Name: "note"})
+	col.Indexes = append(col.Indexes,
+		"CREATE INDEX IF NOT EXISTS idx_bill_returns_created ON {{bill_returns}} (created DESC)",
+	)
+	return app.Save(col)
+}
+
+func ensureBillReturnItems(app core.App) error {
+	if _, err := app.FindCollectionByNameOrId("bill_return_items"); err == nil {
+		return nil
+	}
+	editRule := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'pos'"
+	col := core.NewBaseCollection("bill_return_items")
+	col.ListRule = new("@request.auth.id != ''")
+	col.ViewRule = new("@request.auth.id != ''")
+	col.CreateRule = new(editRule)
+	col.UpdateRule = new("@request.auth.role = 'admin'")
+	col.DeleteRule = new("@request.auth.role = 'admin'")
+	col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
+	col.Fields.Add(&core.RelationField{
+		Name:         "bill_return",
+		Required:     true,
+		CollectionId: colId(app, "bill_returns"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.RelationField{
+		Name:         "bill",
+		Required:     true,
+		CollectionId: colId(app, "bills"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.RelationField{
+		Name:         "bill_item",
+		Required:     true,
+		CollectionId: colId(app, "bill_items"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.RelationField{
+		Name:         "product",
+		CollectionId: colId(app, "products"),
+		MaxSelect:    1,
+	})
+	col.Fields.Add(&core.TextField{Name: "product_name", Required: true})
+	col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
+	col.Fields.Add(&core.NumberField{Name: "unit_price", Required: true})
+	col.Fields.Add(&core.NumberField{Name: "tax_rate"})
+	col.Fields.Add(&core.NumberField{Name: "discount_percent"})
+	col.Fields.Add(&core.NumberField{Name: "discount_amount"})
+	col.Fields.Add(&core.NumberField{Name: "line_total", Required: true})
+	col.Fields.Add(&core.NumberField{Name: "tax_amount"})
+	col.Fields.Add(&core.NumberField{Name: "refund_amount", Required: true})
+	col.Indexes = append(col.Indexes,
+		"CREATE INDEX IF NOT EXISTS idx_bill_return_items_bill ON {{bill_return_items}} (bill)",
+	)
 	return app.Save(col)
 }
 

@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -39,22 +40,14 @@ type revenueResult struct {
 	Total float64 `db:"total"`
 }
 
-// shopClause returns a parameterized SQL fragment and params for shop filtering.
-// When shopId is empty, returns a clause that matches all shops.
-func shopClause(shopId string) (string, dbx.Params) {
-	if shopId == "" {
-		return "payment_status = 'paid'", dbx.Params{}
-	}
-	return "payment_status = 'paid' AND shop = {:shop}", dbx.Params{"shop": shopId}
-}
-
 // GetDashboard returns revenue stats and top products.
 // When shopId is non-empty, all metrics are scoped to that shop only.
+// Revenue figures are net of returns: refunds recorded in bill_returns are
+// subtracted in the period they occur (bill_returns.created), so a return
+// made today reduces today's revenue for the bill's shop.
 func GetDashboard(app core.App, shopId string) (*DashboardStats, error) {
 	db := app.DB()
 	stats := &DashboardStats{}
-
-	baseFilter, baseParams := shopClause(shopId)
 
 	revenueQueries := []struct {
 		dest      *float64
@@ -66,10 +59,21 @@ func GetDashboard(app core.App, shopId string) (*DashboardStats, error) {
 	}
 	for _, q := range revenueQueries {
 		var r revenueResult
+		billsCond := fmt.Sprintf("b.payment_status = 'paid' AND %s",
+			strings.ReplaceAll(q.dateWhere, "created", "b.created"))
+		returnsCond := strings.ReplaceAll(q.dateWhere, "created", "br.created")
+		params := dbx.Params{}
+		if shopId != "" {
+			billsCond += " AND b.shop = {:shop}"
+			returnsCond += " AND br.shop = {:shop}"
+			params["shop"] = shopId
+		}
 		if err := db.NewQuery(fmt.Sprintf(`
-			SELECT COALESCE(SUM(grand_total), 0) AS total
-			FROM bills WHERE %s AND %s`, baseFilter, q.dateWhere,
-		)).Bind(baseParams).One(&r); err != nil {
+			SELECT
+				COALESCE((SELECT SUM(b.grand_total) FROM bills b WHERE %s), 0)
+				- COALESCE((SELECT SUM(br.refund_total) FROM bill_returns br WHERE %s), 0)
+				AS total
+		`, billsCond, returnsCond)).Bind(params).One(&r); err != nil {
 			return nil, err
 		}
 		*q.dest = r.Total
@@ -77,16 +81,32 @@ func GetDashboard(app core.App, shopId string) (*DashboardStats, error) {
 
 	topProductsParams := dbx.Params{}
 	shopJoin := ""
+	returnShopJoin := ""
 	if shopId != "" {
 		shopJoin = "AND b.shop = {:shop}"
+		returnShopJoin = "AND rb.shop = {:shop}"
 		topProductsParams["shop"] = shopId
 	}
 	if err := db.NewQuery(fmt.Sprintf(`
 		SELECT
 			bi.product        AS product_id,
 			bi.product_name,
-			SUM(bi.quantity)   AS total_qty,
-			SUM(bi.line_total) AS total_rev
+			SUM(bi.quantity) - COALESCE((
+				SELECT SUM(ri.quantity)
+				FROM bill_return_items ri
+				JOIN bills rb ON rb.id = ri.bill
+				WHERE ri.product = bi.product
+				  %s
+				  AND strftime('%%Y-%%m', ri.created) = strftime('%%Y-%%m', 'now')
+			), 0) AS total_qty,
+			SUM(bi.line_total) - COALESCE((
+				SELECT SUM(ri.line_total)
+				FROM bill_return_items ri
+				JOIN bills rb ON rb.id = ri.bill
+				WHERE ri.product = bi.product
+				  %s
+				  AND strftime('%%Y-%%m', ri.created) = strftime('%%Y-%%m', 'now')
+			), 0) AS total_rev
 		FROM bill_items bi
 		JOIN bills b ON b.id = bi.bill
 		WHERE b.payment_status = 'paid'
@@ -95,27 +115,35 @@ func GetDashboard(app core.App, shopId string) (*DashboardStats, error) {
 		GROUP BY bi.product, bi.product_name
 		ORDER BY total_rev DESC
 		LIMIT 10
-	`, shopJoin)).Bind(topProductsParams).All(&stats.TopProducts); err != nil {
+	`, returnShopJoin, returnShopJoin, shopJoin)).Bind(topProductsParams).All(&stats.TopProducts); err != nil {
 		return nil, err
 	}
 
 	paymentParams := dbx.Params{}
 	shopFilter := ""
+	returnsShopFilter := ""
 	if shopId != "" {
-		shopFilter = "AND shop = {:shop}"
+		shopFilter = "AND b.shop = {:shop}"
+		returnsShopFilter = "AND br.shop = {:shop}"
 		paymentParams["shop"] = shopId
 	}
 	if err := db.NewQuery(fmt.Sprintf(`
 		SELECT
-			payment_method,
-			COALESCE(SUM(grand_total), 0) AS total,
+			b.payment_method,
+			COALESCE(SUM(b.grand_total), 0) - COALESCE((
+				SELECT SUM(br.refund_total)
+				FROM bill_returns br
+				WHERE br.payment_method = b.payment_method
+				  %s
+				  AND strftime('%%Y-%%m', br.created) = strftime('%%Y-%%m', 'now')
+			), 0) AS total,
 			COUNT(*) AS count
-		FROM bills
-		WHERE payment_status = 'paid'
+		FROM bills b
+		WHERE b.payment_status = 'paid'
 		  %s
-		  AND strftime('%%Y-%%m', created) = strftime('%%Y-%%m', 'now')
-		GROUP BY payment_method
-	`, shopFilter)).Bind(paymentParams).All(&stats.PaymentMethods); err != nil {
+		  AND strftime('%%Y-%%m', b.created) = strftime('%%Y-%%m', 'now')
+		GROUP BY b.payment_method
+	`, returnsShopFilter, shopFilter)).Bind(paymentParams).All(&stats.PaymentMethods); err != nil {
 		return nil, err
 	}
 

@@ -19,7 +19,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 
 - **Schema is self-healing, not migrated.** `collections.CreateCollections` runs at every startup; each `ensure*` function uses a two-branch pattern: if the collection exists, add missing fields/indexes and tighten rules; if not, create fresh. `EnsureDefaultLocations` runs after to back-fill rows (created timestamps, location defaults). Adding a field or index means editing **both** branches.
 - **`created` timestamps are not automatic.** PocketBase v0.39.x only creates a physical `created` column when a collection has an explicit `&core.AutodateField{Name: "created", OnCreate: true}`. Without it, any filter/sort on `created` fails with "unknown field". Always add it in both branches when a collection needs chronological queries, and back-fill existing rows.
-- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (28 routes):
+- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (29 routes):
 
 | Method | Path | Roles |
 |---|---|---|
@@ -27,6 +27,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 | POST | `/barcode/generate` | admin, manager, stock_entry |
 | POST | `/bills/create` | admin, manager, pos |
 | POST | `/bills/delete/{id}` | admin, manager |
+| POST | `/bills/return` | admin, manager, pos |
 | GET | `/locations` | all (auth) |
 | POST | `/locations` | admin, manager |
 | PATCH | `/locations/{id}` | admin, manager |
@@ -52,11 +53,11 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 | POST | `/logs` | all (auth) |
 | GET | `/logs` | admin |
 
-Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it for the all-shops aggregate (manager overview), pass a location ID for the per-shop stats page. `GET /transfers` accepts optional `?status=`, `?from_location=`, `?to_location=` filters.
+Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it for the all-shops aggregate (manager overview), pass a location ID for the per-shop stats page. Revenue figures are net of refunds: `bill_returns.refund_total` is subtracted in the period the return occurred, for the bill's shop. `GET /transfers` accepts optional `?status=`, `?from_location=`, `?to_location=` filters.
 
-- **Writes are transactional.** `CreateBill`, `DeleteBill`, `AdjustStock`, `CreateTransfer`, `CompleteTransfer`, `CancelTransfer`, `DeleteTransfer` run in `app.RunInTransaction`; the `system_logs` record is written inside the same tx (`txApp.Save`) so it rolls back with the operation. Logs older than 90 days are pruned at startup.
-- **Stock integrity.** `stock_movements` is the audit source of truth. `sale`/`transfer_in`/`transfer_out` movements are written only by the billing/transfer handlers; `POST /stock/adjust` accepts only `purchase|adjustment`; thresholds are set only via `POST /stock/threshold`. There is now a DB-level unique index on `stock(product, location)`.
-- **Pre-delete hooks** (`main.go`): deleting a `product` **cascades** to `stock`, `stock_movements`, `bill_items`, `stock_transfer_items`; deleting a `location` referenced by stock, bills, or transfers is **blocked**.
+- **Writes are transactional.** `CreateBill`, `ReturnBill`, `DeleteBill`, `AdjustStock`, `CreateTransfer`, `CompleteTransfer`, `CancelTransfer`, `DeleteTransfer` run in `app.RunInTransaction`; the `system_logs` record is written inside the same tx (`txApp.Save`) so it rolls back with the operation. Logs older than 90 days are pruned at startup.
+- **Stock integrity.** `stock_movements` is the audit source of truth. `sale`/`transfer_in`/`transfer_out` movements are written only by the billing/transfer handlers and `return` movements only by the billing return handler (`POST /bills/return`); `POST /stock/adjust` accepts only `purchase|adjustment`; thresholds are set only via `POST /stock/threshold`. There is now a DB-level unique index on `stock(product, location)`.
+- **Pre-delete hooks** (`main.go`): deleting a `product` **cascades** to `stock`, `stock_movements`, `bill_items`, `bill_return_items`, `stock_transfer_items`; deleting a `location` referenced by stock, bills, or transfers is **blocked**.
 - **Raw SQL** always uses `dbx.Params` binding — never string-concatenate user input. `services/stats.go` runs raw SQL for dashboard/low-stock queries; `services.NextBillNumber`/`NextTransferNumber` produce `INV-%04d`/`TRF-%04d` with retry loops on unique collisions (not gap-safe under concurrency — acceptable for single-store).
 - `backend/pb_data/` holds live SQLite databases — never edit directly. `backend/pb_public/` is the built SPA served statically.
 - `GET /users` (`handlers/users.go`) returns all users including email via `FindRecordsByFilter`, bypassing PocketBase's email-hiding for non-superusers.
@@ -93,7 +94,7 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 
 ## Data Model
 
-PocketBase collections (12; schema bootstrapped in `collections/schema.go`, serialized snapshot in `backend/pb_schema.json` — keep the two in sync):
+PocketBase collections (14; schema bootstrapped in `collections/schema.go`, serialized snapshot in `backend/pb_schema.json` — keep the two in sync):
 
 | Collection | Purpose |
 |---|---|
@@ -104,11 +105,13 @@ PocketBase collections (12; schema bootstrapped in `collections/schema.go`, seri
 | `stock` | Current quantity per (product, location) pair + low-stock threshold |
 | `vendors` | Suppliers for purchase batches (name, phone, address, note) |
 | `stock_batches` | Purchase batch header (`batch_number` PUR-{date}-{NNN} auto or `{Vendor} - {date}` label, vendor, location, item_count, total_quantity) |
-| `stock_movements` | Audit log of every stock change (`type`: purchase\|adjustment\|sale\|transfer_in\|transfer_out), scoped to a `location`; purchase lines carry a `batch` relation + `reference` = batch label |
+| `stock_movements` | Audit log of every stock change (`type`: purchase\|adjustment\|sale\|transfer_in\|transfer_out\|return), scoped to a `location`; purchase lines carry a `batch` relation + `reference` = batch label; sale/return reference the bill number |
 | `stock_transfers` | Transfer header (`transfer_number` TRF-XXXX, from/to locations, `status`: pending\|completed\|cancelled) |
 | `stock_transfer_items` | Line items per transfer (product snapshot, quantity) |
 | `bills` | Invoice header scoped to a `shop` (RelationField → locations); `payment_method` includes `credit` |
 | `bill_items` | Line items per bill (price snapshot at sale time) |
+| `bill_returns` | Return header (bill, shop, payment method snapshot, `refund_total`, note) — the audit record for partial/full bill returns; revenue stats subtract its refunds |
+| `bill_return_items` | Return line items (bill_item/product snapshots, returned quantity, `line_total`/`tax_amount`/`refund_amount`) — one per returned sale line, used to cap further returns per line |
 | `print_settings` | Singleton — shop info, receipt/label template toggles, QZ Tray printer names, logo |
 | `system_logs` | Application-level event log (INFO/WARNING/ERROR); pruned after 90 days |
 
@@ -212,7 +215,7 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 |---|---|
 | `backend/main.go` | All route registrations + pre-delete hooks + startup schema/log prune |
 | `backend/collections/schema.go` | Idempotent schema bootstrap — the migration system |
-| `backend/handlers/billing.go` | `CreateBill`/`DeleteBill` — the most intricate transactional logic |
+|`backend/handlers/billing.go`|`CreateBill`/`ReturnBill`/`DeleteBill` — the most intricate transactional logic|
 | `backend/pb_schema.json` | Serialized schema snapshot; keep in sync with `schema.go` |
 | `frontend/src/lib/schemas.ts` | Single source of truth for all types/forms |
 | `frontend/src/lib/pb.ts` | `PB_URL`, `pb` singleton, `customFetch`, `mapRole` |

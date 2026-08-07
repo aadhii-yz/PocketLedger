@@ -6,7 +6,7 @@ export const UserRoleSchema = z.enum(['admin', 'manager', 'pos', 'stock_entry'])
 export const LocationTypeSchema = z.enum(['warehouse', 'shop']);
 export const UnitSchema = z.enum(['piece', 'kg', 'litre', 'box']);
 export const StockMovementTypeSchema = z.enum([
-  'purchase', 'sale', 'adjustment', 'transfer_in', 'transfer_out',
+  'purchase', 'sale', 'adjustment', 'transfer_in', 'transfer_out', 'return',
 ]);
 export const TransferStatusSchema = z.enum(['pending', 'completed', 'cancelled']);
 export const PaymentMethodSchema = z.enum(['cash', 'upi']);
@@ -119,6 +119,35 @@ export const BillSchema = z.object({
   created: z.string().optional(),
 });
 
+export const BillReturnSchema = z.object({
+  id: z.string(),
+  bill: z.string(),
+  shop: z.string(),
+  payment_method: PaymentMethodSchema.optional(),
+  refund_total: z.number(),
+  created_by: z.string().optional(),
+  note: z.string().optional(),
+  created: z.string().optional(),
+});
+
+export const BillReturnItemSchema = z.object({
+  id: z.string(),
+  bill_return: z.string(),
+  bill: z.string(),
+  bill_item: z.string(),
+  product: z.string().optional(),
+  product_name: z.string(),
+  quantity: z.number(),
+  unit_price: z.number(),
+  tax_rate: z.number().optional(),
+  discount_percent: z.number().optional(),
+  discount_amount: z.number().optional(),
+  line_total: z.number(),
+  tax_amount: z.number().optional(),
+  refund_amount: z.number(),
+  created: z.string().optional(),
+});
+
 export const PrintSettingsSchema = z.object({
   shop_name: z.string().optional().default(''),
   shop_address: z.string().optional().default(''),
@@ -181,6 +210,8 @@ export type StockTransferItem = z.infer<typeof StockTransferItemSchema>;
 export type StockTransfer    = z.infer<typeof StockTransferSchema>;
 export type BillItem         = z.infer<typeof BillItemSchema>;
 export type Bill             = z.infer<typeof BillSchema>;
+export type BillReturn       = z.infer<typeof BillReturnSchema>;
+export type BillReturnItem   = z.infer<typeof BillReturnItemSchema>;
 export type PrintSettings    = z.infer<typeof PrintSettingsSchema>;
 export type SystemLog        = z.infer<typeof SystemLogSchema>;
 export type Vendor           = z.infer<typeof VendorSchema>;

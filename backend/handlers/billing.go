@@ -347,3 +347,283 @@ func DeleteBill(app core.App) func(*core.RequestEvent) error {
 		return e.JSON(http.StatusOK, map[string]string{"status": "deleted"})
 	}
 }
+
+type ReturnItemRequest struct {
+	BillItemID string  `json:"bill_item_id"`
+	Quantity   float64 `json:"quantity"`
+}
+
+type ReturnBillRequest struct {
+	BillID string              `json:"bill_id"`
+	Note   string              `json:"note"`
+	Items  []ReturnItemRequest `json:"items"`
+}
+
+// ReturnBill partially or fully returns a paid bill: restores stock to the
+// bill's shop, logs a 'return' stock movement per product, and records the
+// refund in bill_returns/bill_return_items so revenue stats can subtract it.
+// Runs in a single transaction — any validation failure rolls everything back.
+func ReturnBill(app core.App) func(*core.RequestEvent) error {
+	return func(e *core.RequestEvent) error {
+		var req ReturnBillRequest
+		if err := e.BindBody(&req); err != nil {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "invalid request body"})
+		}
+		if req.BillID == "" {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "bill_id is required"})
+		}
+		if len(req.Items) == 0 {
+			return e.JSON(http.StatusBadRequest, map[string]string{"message": "select at least one item to return"})
+		}
+		for _, item := range req.Items {
+			if item.BillItemID == "" {
+				return e.JSON(http.StatusBadRequest, map[string]string{"message": "each item requires a bill_item_id"})
+			}
+			if item.Quantity <= 0 || math.IsNaN(item.Quantity) || math.IsInf(item.Quantity, 0) {
+				return e.JSON(http.StatusBadRequest, map[string]string{"message": "return quantity must be a positive number"})
+			}
+		}
+
+		bill, err := app.FindRecordById("bills", req.BillID)
+		if err != nil {
+			return e.JSON(http.StatusNotFound, map[string]string{"message": "bill not found"})
+		}
+
+		shopId := bill.GetString("shop")
+		billNumber := bill.GetString("bill_number")
+
+		// POS users may only return bills from their assigned shop.
+		if e.Auth.GetString("role") == "pos" && shopId != e.Auth.GetString("assigned_shop") {
+			return e.JSON(http.StatusForbidden, map[string]string{"message": "you can only return bills from your assigned shop"})
+		}
+
+		if bill.GetString("payment_status") != "paid" {
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": "only paid bills can be returned"})
+		}
+
+		var returnId string
+		var refundTotal float64
+		err = app.RunInTransaction(func(txApp core.App) error {
+			items, err := txApp.FindRecordsByFilter(
+				"bill_items",
+				"bill = {:bill}",
+				"", 0, 0,
+				dbx.Params{"bill": req.BillID},
+			)
+			if err != nil {
+				return fmt.Errorf("failed to load bill items: %w", err)
+			}
+			itemById := make(map[string]*core.Record, len(items))
+			var lineDiscountTotal float64
+			for _, it := range items {
+				itemById[it.Id] = it
+				lineDiscountTotal += it.GetFloat("discount_amount")
+			}
+
+			// Validate each requested line against the bill and the quantity
+			// already returned for it, and build the refund breakdown.
+			type returnLine struct {
+				item      *core.Record
+				quantity  float64
+				lineTotal float64
+				taxAmount float64
+			}
+			seen := make(map[string]bool, len(req.Items))
+			var lines []returnLine
+			var returnedGross float64
+			for _, ri := range req.Items {
+				if seen[ri.BillItemID] {
+					return fmt.Errorf("bill item %s listed more than once", ri.BillItemID)
+				}
+				seen[ri.BillItemID] = true
+
+				it, ok := itemById[ri.BillItemID]
+				if !ok {
+					return fmt.Errorf("bill item %s does not belong to this bill", ri.BillItemID)
+				}
+				// Quantity already returned for this line across prior returns.
+				var alreadyReturned float64
+				if err := txApp.DB().NewQuery(`
+					SELECT COALESCE(SUM(quantity), 0)
+					FROM bill_return_items
+					WHERE bill_item = {:id}
+				`).Bind(dbx.Params{"id": ri.BillItemID}).Row(&alreadyReturned); err != nil {
+					return err
+				}
+				originalQty := it.GetFloat("quantity")
+				remaining := originalQty - alreadyReturned
+				if ri.Quantity > remaining+0.000001 {
+					return fmt.Errorf("only %g unit(s) left to return for %s", remaining, it.GetString("product_name"))
+				}
+
+				lineTotal := it.GetFloat("line_total")
+				taxAmount := lineTotal * it.GetFloat("tax_rate") / 100
+				fraction := ri.Quantity / originalQty
+				lines = append(lines, returnLine{item: it, quantity: ri.Quantity, lineTotal: lineTotal, taxAmount: taxAmount})
+				returnedGross += (lineTotal + taxAmount) * fraction
+			}
+
+			// Refund = the returned lines' gross share of the bill, scaled by
+			// grand_total/grossOfBill so a whole-bill discount is allocated
+			// proportionally and the remaining bill value stays consistent.
+			grossOfBill := bill.GetFloat("subtotal") + bill.GetFloat("tax_total") - lineDiscountTotal
+			ratio := 1.0
+			if grossOfBill > 0 {
+				ratio = bill.GetFloat("grand_total") / grossOfBill
+				if ratio < 0 {
+					ratio = 0
+				}
+				if ratio > 1 {
+					ratio = 1
+				}
+			}
+
+			// Restore stock per product (one UPDATE each, re-insert if the
+			// stock row was deleted since the sale).
+			stockCol, err := txApp.FindCollectionByNameOrId("stock")
+			if err != nil {
+				return err
+			}
+			movementsCol, err := txApp.FindCollectionByNameOrId("stock_movements")
+			if err != nil {
+				return err
+			}
+			productQty := make(map[string]float64, len(lines))
+			var productOrder []string
+			for _, ln := range lines {
+				pid := ln.item.GetString("product")
+				if _, ok := productQty[pid]; !ok {
+					productOrder = append(productOrder, pid)
+				}
+				productQty[pid] += ln.quantity
+			}
+			for _, pid := range productOrder {
+				qty := productQty[pid]
+				result, err := txApp.DB().NewQuery(`
+					UPDATE stock
+					SET quantity = quantity + {:qty}
+					WHERE product = {:product} AND location = {:location}
+				`).Bind(dbx.Params{
+					"qty":      qty,
+					"product":  pid,
+					"location": shopId,
+				}).Execute()
+				if err != nil {
+					return err
+				}
+				rowsAffected, _ := result.RowsAffected()
+				if rowsAffected == 0 {
+					sr := core.NewRecord(stockCol)
+					sr.Set("product", pid)
+					sr.Set("location", shopId)
+					sr.Set("quantity", qty)
+					if err := txApp.Save(sr); err != nil {
+						return err
+					}
+				}
+
+				mv := core.NewRecord(movementsCol)
+				mv.Set("product", pid)
+				mv.Set("location", shopId)
+				mv.Set("type", "return")
+				mv.Set("quantity", qty)
+				mv.Set("reference", billNumber)
+				mv.Set("note", fmt.Sprintf("Return — %s", billNumber))
+				if err := txApp.Save(mv); err != nil {
+					return err
+				}
+			}
+
+			// Per-line refund breakdown (mirror of the sale line, scaled to the
+			// returned quantity) and the header total.
+			type returnLineRefund struct {
+				line      returnLine
+				discount  float64
+				lineTotal float64
+				taxAmount float64
+				refund    float64
+			}
+			var refunds []returnLineRefund
+			for _, ln := range lines {
+				fraction := ln.quantity / ln.item.GetFloat("quantity")
+				lineGross := (ln.lineTotal + ln.taxAmount) * fraction
+				refund := math.Round(lineGross*ratio*100) / 100
+				refundTotal += refund
+				refunds = append(refunds, returnLineRefund{
+					line:      ln,
+					discount:  math.Round(ln.item.GetFloat("discount_amount")*fraction*100) / 100,
+					lineTotal: math.Round(ln.lineTotal*fraction*100) / 100,
+					taxAmount: math.Round(ln.taxAmount*fraction*100) / 100,
+					refund:    refund,
+				})
+			}
+			refundTotal = math.Round(refundTotal*100) / 100
+
+			// Return header.
+			retCol, err := txApp.FindCollectionByNameOrId("bill_returns")
+			if err != nil {
+				return err
+			}
+			ret := core.NewRecord(retCol)
+			ret.Set("bill", req.BillID)
+			ret.Set("shop", shopId)
+			ret.Set("payment_method", bill.GetString("payment_method"))
+			ret.Set("refund_total", refundTotal)
+			ret.Set("created_by", e.Auth.Id)
+			ret.Set("note", req.Note)
+			if err := txApp.Save(ret); err != nil {
+				return err
+			}
+			returnId = ret.Id
+
+			// Return line items.
+			riCol, err := txApp.FindCollectionByNameOrId("bill_return_items")
+			if err != nil {
+				return err
+			}
+			for _, rf := range refunds {
+				ln := rf.line
+				rec := core.NewRecord(riCol)
+				rec.Set("bill_return", returnId)
+				rec.Set("bill", req.BillID)
+				rec.Set("bill_item", ln.item.Id)
+				rec.Set("product", ln.item.GetString("product"))
+				rec.Set("product_name", ln.item.GetString("product_name"))
+				rec.Set("quantity", ln.quantity)
+				rec.Set("unit_price", ln.item.GetFloat("unit_price"))
+				rec.Set("tax_rate", ln.item.GetFloat("tax_rate"))
+				rec.Set("discount_percent", ln.item.GetFloat("discount_percent"))
+				rec.Set("discount_amount", rf.discount)
+				rec.Set("line_total", rf.lineTotal)
+				rec.Set("tax_amount", rf.taxAmount)
+				rec.Set("refund_amount", rf.refund)
+				if err := txApp.Save(rec); err != nil {
+					return err
+				}
+			}
+
+			// Log the operation.
+			if logsCol, lerr := txApp.FindCollectionByNameOrId("system_logs"); lerr == nil {
+				logRec := core.NewRecord(logsCol)
+				logRec.Set("level", "INFO")
+				logRec.Set("message", fmt.Sprintf("POST /api/custom/bills/return — %s refund %.2f by %s", billNumber, refundTotal, e.Auth.Id))
+				logRec.Set("status_code", 201)
+				logRec.Set("details", fmt.Sprintf("Shop: %s | Items: %d | Note: %s", shopId, len(lines), req.Note))
+				logRec.Set("source", "billing")
+				logRec.Set("user_id", e.Auth.Id)
+				_ = txApp.Save(logRec)
+			}
+
+			return nil
+		})
+
+		if err != nil {
+			return e.JSON(http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+		}
+		return e.JSON(http.StatusCreated, map[string]any{
+			"return_id":    returnId,
+			"bill_number":  billNumber,
+			"refund_total": refundTotal,
+		})
+	}
+}
