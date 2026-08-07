@@ -34,6 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
   UpdateInfo? _updateInfo;
   bool _updateDismissed = false;
   double? _downloadProgress;
+  String? _updateStatus;
 
   @override
   void initState() {
@@ -125,6 +126,47 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _installWindowsUpdate() async {
+    final info = _updateInfo;
+    final url = info?.windowsDownloadUrl;
+    if (info == null || url == null) return;
+    setState(() {
+      _downloadProgress = 0.0;
+      _updateStatus = null;
+    });
+    try {
+      // On success the installer terminates this app and relaunches the new
+      // version, so the call below usually never returns.
+      final exitCode = await UpdateService.installWindowsUpdate(
+        url,
+        info.version,
+        (p) { if (mounted) setState(() => _downloadProgress = p); },
+        (line) { if (mounted) setState(() => _updateStatus = line); },
+      );
+      if (mounted && exitCode != 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Update failed (exit $exitCode). See %TEMP%\\pocketledger-install-error.log',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Update failed: $e')));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloadProgress = null;
+          _updateStatus = null;
+        });
+      }
+    }
+  }
+
   Widget? _buildUpdateBanner() {
     final info = _updateInfo;
     if (info == null || _updateDismissed) return null;
@@ -156,7 +198,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ],
             ),
-            if (_downloadProgress != null) ...[
+            if (_updateStatus != null) ...[
+              const SizedBox(height: 8),
+              const LinearProgressIndicator(),
+              const SizedBox(height: 4),
+              Text(
+                _updateStatus!,
+                style: const TextStyle(fontSize: 12, color: Colors.blue),
+              ),
+            ] else if (_downloadProgress != null) ...[
               const SizedBox(height: 8),
               LinearProgressIndicator(value: _downloadProgress),
               const SizedBox(height: 4),
@@ -169,17 +219,22 @@ class _HomeScreenState extends State<HomeScreen> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: Platform.isAndroid && info.apkDownloadUrl != null
-                      ? _downloadUpdate
-                      : () => launchUrl(
-                            Uri.parse(info.releasePageUrl),
-                            mode: LaunchMode.externalApplication,
-                          ),
+                  onPressed: Platform.isWindows &&
+                          info.windowsDownloadUrl != null
+                      ? _installWindowsUpdate
+                      : Platform.isAndroid && info.apkDownloadUrl != null
+                          ? _downloadUpdate
+                          : () => launchUrl(
+                                Uri.parse(info.releasePageUrl),
+                                mode: LaunchMode.externalApplication,
+                              ),
                   icon: const Icon(Icons.download, size: 16),
                   label: Text(
-                    Platform.isAndroid && info.apkDownloadUrl != null
-                        ? 'Download & Install'
-                        : 'Open Release Page',
+                    Platform.isWindows && info.windowsDownloadUrl != null
+                        ? 'Install Update'
+                        : Platform.isAndroid && info.apkDownloadUrl != null
+                            ? 'Download & Install'
+                            : 'Open Release Page',
                   ),
                 ),
               ),

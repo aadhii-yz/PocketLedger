@@ -574,13 +574,25 @@ func ensureBills(app core.App) error {
 func ensureBillItems(app core.App) error {
 	col, err := app.FindCollectionByNameOrId("bill_items")
 	if err == nil {
-		// Upgrade path: tighten createRule.
+		// Upgrade path: tighten createRule + add discount snapshot fields.
+		changed := false
 		newRule := "@request.auth.role = 'admin' || @request.auth.role = 'manager' || @request.auth.role = 'pos'"
 		if col.CreateRule == nil || *col.CreateRule != newRule {
 			col.CreateRule = &newRule
-			return app.Save(col)
+			changed = true
 		}
-		return nil
+		if col.Fields.GetByName("discount_percent") == nil {
+			col.Fields.Add(&core.NumberField{Name: "discount_percent"})
+			changed = true
+		}
+		if col.Fields.GetByName("discount_amount") == nil {
+			col.Fields.Add(&core.NumberField{Name: "discount_amount"})
+			changed = true
+		}
+		if !changed {
+			return nil
+		}
+		return app.Save(col)
 	}
 	// Fresh install.
 	col = core.NewBaseCollection("bill_items")
@@ -604,6 +616,8 @@ func ensureBillItems(app core.App) error {
 	col.Fields.Add(&core.NumberField{Name: "quantity", Required: true})
 	col.Fields.Add(&core.NumberField{Name: "unit_price", Required: true})
 	col.Fields.Add(&core.NumberField{Name: "tax_rate"})
+	col.Fields.Add(&core.NumberField{Name: "discount_percent"})
+	col.Fields.Add(&core.NumberField{Name: "discount_amount"})
 	col.Fields.Add(&core.NumberField{Name: "line_total", Required: true})
 	return app.Save(col)
 }

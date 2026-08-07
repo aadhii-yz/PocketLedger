@@ -13,10 +13,11 @@ import (
 )
 
 type CartItem struct {
-	ProductID string  `json:"product_id"`
-	Quantity  float64 `json:"quantity"`
-	UnitPrice float64 `json:"unit_price"`
-	TaxRate   float64 `json:"tax_rate"`
+	ProductID       string  `json:"product_id"`
+	Quantity        float64 `json:"quantity"`
+	UnitPrice       float64 `json:"unit_price"`
+	TaxRate         float64 `json:"tax_rate"`
+	DiscountPercent float64 `json:"discount_percent"`
 }
 
 type CreateBillRequest struct {
@@ -51,6 +52,9 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 			if item.UnitPrice < 0 || math.IsNaN(item.UnitPrice) || math.IsInf(item.UnitPrice, 0) {
 				return e.JSON(http.StatusBadRequest, map[string]string{"message": "item unit_price must be a non-negative number"})
 			}
+			if item.DiscountPercent < 0 || item.DiscountPercent > 100 || math.IsNaN(item.DiscountPercent) || math.IsInf(item.DiscountPercent, 0) {
+				return e.JSON(http.StatusBadRequest, map[string]string{"message": "item discount_percent must be between 0 and 100"})
+			}
 		}
 
 		// Resolve shop: explicit shop_id → fallback to the POS user's assigned_shop.
@@ -82,13 +86,17 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 				}
 				billNumber = num
 
-				var subtotal, taxTotal float64
+				var subtotal, taxTotal, lineDiscountTotal float64
 				for _, item := range req.Items {
 					line := item.Quantity * item.UnitPrice
 					subtotal += line
-					taxTotal += line * (item.TaxRate / 100)
+					lineDiscount := line * (item.DiscountPercent / 100)
+					lineDiscountTotal += lineDiscount
+					// Tax is levied on the discounted amount.
+					taxTotal += (line - lineDiscount) * (item.TaxRate / 100)
 				}
-				grandTotal = subtotal + taxTotal - req.Discount
+				discount := lineDiscountTotal + req.Discount
+				grandTotal = subtotal + taxTotal - discount
 				if grandTotal < 0 {
 					grandTotal = 0
 				}
@@ -105,7 +113,7 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 				bill.Set("items", req.Items)
 				bill.Set("subtotal", subtotal)
 				bill.Set("tax_total", taxTotal)
-				bill.Set("discount", req.Discount)
+				bill.Set("discount", discount)
 				bill.Set("grand_total", grandTotal)
 				bill.Set("payment_method", req.PaymentMethod)
 				bill.Set("payment_status", req.PaymentStatus)
@@ -131,7 +139,10 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 						return fmt.Errorf("product %s not found: %w", item.ProductID, err)
 					}
 
-					// Bill item (price snapshot).
+					// Bill item (price snapshot). line_total is the discounted,
+					// pre-tax amount so product revenue stats reflect discounts.
+					lineTotal := item.Quantity * item.UnitPrice
+					lineDiscount := lineTotal * (item.DiscountPercent / 100)
 					bi := core.NewRecord(billItemsCol)
 					bi.Set("bill", billId)
 					bi.Set("product", product.Id)
@@ -139,7 +150,9 @@ func CreateBill(app core.App) func(*core.RequestEvent) error {
 					bi.Set("quantity", item.Quantity)
 					bi.Set("unit_price", item.UnitPrice)
 					bi.Set("tax_rate", item.TaxRate)
-					bi.Set("line_total", item.Quantity*item.UnitPrice)
+					bi.Set("discount_percent", item.DiscountPercent)
+					bi.Set("discount_amount", lineDiscount)
+					bi.Set("line_total", lineTotal-lineDiscount)
 					if err := txApp.Save(bi); err != nil {
 						return err
 					}

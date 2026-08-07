@@ -94,13 +94,19 @@ class EscPosPrinter {
       if (name.length > nw) name = '${name.substring(0, nw - 1)}>';
       final qty = (m['qty'] as num? ?? 0).toDouble();
       final rate = (m['unit_price'] as num? ?? 0).toDouble();
-      final amt = qty * rate;
+      final pct = (m['discount_percent'] as num? ?? 0).toDouble();
+      final amt = qty * rate * (1 - pct / 100);
       p.text(_rpad(name, nw));
       p.text(
           _lpad(_n(qty % 1 == 0 ? qty.toInt().toString() : _fmt(qty)), qw));
       p.text(_lpad(_fmt(rate), rw));
       p.text(_lpad(_fmt(amt), aw));
       p.lf();
+      if (pct > 0) {
+        final saved = qty * rate * (pct / 100);
+        p.text('   ${_n(pct % 1 == 0 ? pct.toInt().toString() : _fmt(pct))}% off  (-Rs.${_fmt(saved)})');
+        p.lf();
+      }
     }
 
     p.sep();

@@ -28,6 +28,8 @@
     quantity: number;
     unit_price: number;
     tax_rate: number;
+    discount_percent: number;
+    discount_amount: number;
     line_total: number;
   }
 
@@ -153,6 +155,8 @@
         quantity: r.quantity,
         unit_price: r.unit_price,
         tax_rate: r.tax_rate,
+        discount_percent: r.discount_percent || 0,
+        discount_amount: r.discount_amount || 0,
         line_total: r.line_total,
       }));
       bills = bills.map((b) =>
@@ -222,6 +226,7 @@
           qty: i.quantity,
           unit_price: i.unit_price,
           tax_rate: i.tax_rate,
+          discount_percent: i.discount_percent,
         })),
         subtotal: bill.subtotal,
         tax_total: bill.tax_total,
@@ -385,6 +390,7 @@
             </button>
 
             {#if bill.expanded && bill.items}
+              {@const billHasDiscounts = bill.items.some((i) => i.discount_percent > 0)}
               <div transition:slide={{ duration: 150 }} class="border-t border-border">
                 <div class="px-4 py-3 bg-muted/30">
                   <table class="w-full text-sm">
@@ -393,6 +399,10 @@
                         <th class="text-left pb-2 font-medium">Product</th>
                         <th class="text-center pb-2 font-medium">Qty</th>
                         <th class="text-right pb-2 font-medium">Unit Price</th>
+                        {#if billHasDiscounts}
+                          <th class="text-right pb-2 font-medium">Disc %</th>
+                          <th class="text-right pb-2 font-medium">Disc Amt</th>
+                        {/if}
                         <th class="text-right pb-2 font-medium">Total</th>
                       </tr>
                     </thead>
@@ -407,6 +417,22 @@
                           </td>
                           <td class="py-1.5 text-center">{item.quantity}</td>
                           <td class="py-1.5 text-right">₹{item.unit_price.toLocaleString()}</td>
+                          {#if billHasDiscounts}
+                            <td class="py-1.5 text-right">
+                              {#if item.discount_percent > 0}
+                                <span class="text-xs text-destructive font-medium"
+                                  >-{item.discount_percent}%</span
+                                >
+                              {/if}
+                            </td>
+                            <td class="py-1.5 text-right">
+                              {#if item.discount_amount > 0}
+                                <span class="text-xs text-destructive font-medium"
+                                  >-₹{Math.round(item.discount_amount).toLocaleString()}</span
+                                >
+                              {/if}
+                            </td>
+                          {/if}
                           <td class="py-1.5 text-right font-medium">₹{Math.round(item.line_total).toLocaleString()}</td>
                         </tr>
                       {/each}

@@ -11,6 +11,7 @@ export interface BillPrintItem {
   qty: number;
   unit_price: number;
   tax_rate: number;
+  discount_percent?: number;
 }
 
 export interface BillPrintData {
@@ -518,8 +519,13 @@ function buildReceiptEscPos(bill: BillPrintData, settings: PrintSettings): Uint8
 
   for (const item of bill.items) {
     const name = item.name.length > NW ? item.name.slice(0, NW - 1) + '>' : item.name;
-    const total = item.unit_price * item.qty;
+    const pct = item.discount_percent || 0;
+    const total = item.unit_price * item.qty * (1 - pct / 100);
     p.txt(rpad(name, NW)).txt(lpad(String(item.qty), QW)).txt(lpad(fmt(item.unit_price), RW)).line(lpad(fmt(total), AW));
+    if (pct > 0) {
+      const saved = item.unit_price * item.qty * (pct / 100);
+      p.line(`   ${pct}% off  (-Rs.${fmt(saved)})`);
+    }
   }
 
   p.sep();
@@ -607,10 +613,11 @@ function buildReceiptHtml(bill: BillPrintData, settings: PrintSettings): string 
 
   const itemRows = bill.items
     .map((item) => {
-      const lineTotal = item.unit_price * item.qty;
+      const pct = item.discount_percent || 0;
+      const lineTotal = item.unit_price * item.qty * (1 - pct / 100);
       const name = item.name.length > 20 ? item.name.slice(0, 19) + '…' : item.name;
       return `<tr>
-      <td class="item-name">${esc(name)}</td>
+      <td class="item-name">${esc(name)}${pct > 0 ? ` <span class="disc">(-${pct}%)</span>` : ''}</td>
       <td class="num">${item.qty}</td>
       <td class="num">${fmt(item.unit_price)}</td>
       <td class="num">${fmt(lineTotal)}</td>
@@ -655,6 +662,7 @@ function buildReceiptHtml(bill: BillPrintData, settings: PrintSettings): string 
   th { text-align: left; font-size: 10px; border-bottom: 1px solid #000; }
   th.num { text-align: right; }
   .item-name { max-width: 130px; }
+  .disc { color: #555; font-size: 9px; }
   .totals td { padding: 1px 0; }
   .grand td { font-weight: bold; font-size: 13px; border-top: 1px solid #000; padding-top: 2px; }
   .footer { text-align: center; margin-top: 6px; font-size: 10px; }

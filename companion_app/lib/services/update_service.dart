@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -9,11 +10,13 @@ class UpdateInfo {
   final String version;
   final String releasePageUrl;
   final String? apkDownloadUrl;
+  final String? windowsDownloadUrl;
 
   const UpdateInfo({
     required this.version,
     required this.releasePageUrl,
     this.apkDownloadUrl,
+    this.windowsDownloadUrl,
   });
 }
 
@@ -58,16 +61,19 @@ class UpdateService {
 
       final assets = (data['assets'] as List? ?? []);
       String? apkUrl;
+      String? windowsUrl;
       for (final asset in assets) {
         final name = asset['name'] as String? ?? '';
         final url = asset['browser_download_url'] as String? ?? '';
         if (name.endsWith('-android.apk')) apkUrl = url;
+        if (name.endsWith('-windows.zip')) windowsUrl = url;
       }
 
       return UpdateInfo(
         version: tag,
         releasePageUrl: data['html_url'] as String? ?? '',
         apkDownloadUrl: apkUrl,
+        windowsDownloadUrl: windowsUrl,
       );
     } catch (_) {
       return null;
@@ -96,10 +102,87 @@ class UpdateService {
   ) async {
     final dir = await getTemporaryDirectory();
     final path = '${dir.path}/update.apk';
-    final file = File(path);
+    await _downloadTo(url, File(path), onProgress);
+    await OpenFilex.open(path);
+  }
 
+  // Windows: stream-download the release zip to a temp dir, extract
+  // install.ps1 next to it, and run it via PowerShell with -ZipPath pointing
+  // at the already-downloaded archive (the installer then skips its own
+  // download). The installer stops this app, replaces the install folder and
+  // desktop shortcut, then relaunches the new version - so on success this
+  // process is terminated mid-call and the returned exit code never resolves.
+  // Status lines from the installer are streamed via [onStatus]; if the
+  // installer fails before terminating this app, its exit code is returned.
+  static Future<int> installWindowsUpdate(
+    String zipUrl,
+    String version,
+    void Function(double progress) onProgress,
+    void Function(String line) onStatus,
+  ) async {
+    final dir = await getTemporaryDirectory();
+    final zipPath = '${dir.path}/pocketledger-print-v$version-windows.zip';
+    final extractDir = '${dir.path}/pocketledger-update';
+    final ps1Path = '$extractDir/install.ps1';
+
+    onStatus('Downloading v$version...');
+    await _downloadTo(zipUrl, File(zipPath), onProgress);
+
+    onStatus('Extracting installer...');
+    if (!_extractFile(zipPath, 'install.ps1', ps1Path)) {
+      throw Exception('install.ps1 not found in the release archive');
+    }
+
+    onStatus('Starting installer...');
+    final proc = await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      ps1Path,
+      '-ZipPath',
+      zipPath,
+    ]);
+
+    proc.stdout.transform(utf8.decoder).listen((chunk) {
+      for (final line in chunk.split('\n')) {
+        final trimmed = line.trim();
+        if (trimmed.isNotEmpty) onStatus(trimmed);
+      }
+    });
+    proc.stderr.transform(utf8.decoder).listen((chunk) {
+      final trimmed = chunk.trim();
+      if (trimmed.isNotEmpty) onStatus('! $trimmed');
+    });
+
+    return proc.exitCode;
+  }
+
+  static bool _extractFile(String zipPath, String entryName, String outPath) {
+    final bytes = File(zipPath).readAsBytesSync();
+    final archive = ZipDecoder().decodeBytes(bytes);
+    for (final file in archive) {
+      if (file.isFile && file.name == entryName) {
+        File(outPath).createSync(recursive: true);
+        File(outPath).writeAsBytesSync(file.readBytes()!);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static Future<void> _downloadTo(
+    String url,
+    File file,
+    void Function(double progress) onProgress,
+  ) async {
     final request = http.Request('GET', Uri.parse(url));
     final streamed = await http.Client().send(request);
+    if (streamed.statusCode != 200) {
+      throw HttpException('HTTP ${streamed.statusCode}', uri: Uri.parse(url));
+    }
     final total = streamed.contentLength ?? 0;
     var received = 0;
 
@@ -110,7 +193,5 @@ class UpdateService {
       if (total > 0) onProgress(received / total);
     }
     await sink.close();
-
-    await OpenFilex.open(path);
   }
 }

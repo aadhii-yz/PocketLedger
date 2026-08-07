@@ -37,6 +37,8 @@
   interface CartItem {
     product: Product;
     quantity: number;
+    discountPercent: number;
+    selected: boolean;
   }
 
   let products = $state<Product[]>([]);
@@ -51,6 +53,7 @@
   let showProductPicker = $state(false);
   let pickerCategory = $state<string>("");
   let pickerRef = $state<HTMLElement | null>(null);
+  let browseButtonEl = $state<HTMLButtonElement | null>(null);
   let searchInputEl = $state<HTMLInputElement | null>(null);
   interface ShopOption { id: string; name: string; }
 
@@ -145,7 +148,9 @@
     if (
       showProductPicker &&
       pickerRef &&
-      !pickerRef.contains(e.target as Node)
+      browseButtonEl &&
+      !pickerRef.contains(e.target as Node) &&
+      !browseButtonEl.contains(e.target as Node)
     ) {
       showProductPicker = false;
     }
@@ -190,7 +195,7 @@
           : item,
       );
     } else {
-      cart = [...cart, { product, quantity: 1 }];
+      cart = [...cart, { product, quantity: 1, discountPercent: 0, selected: false }];
     }
     searchTerm = "";
     errorMsg = "";
@@ -256,11 +261,69 @@
     cart = cart.filter((item) => item.product.id !== productId);
   }
 
+  function updateDiscount(productId: string, percent: number) {
+    const pct = Math.min(100, Math.max(0, Number.isFinite(percent) ? percent : 0));
+    cart = cart.map((item) =>
+      item.product.id === productId ? { ...item, discountPercent: pct } : item,
+    );
+  }
+
+  function toggleSelect(productId: string, selected: boolean) {
+    cart = cart.map((item) =>
+      item.product.id === productId ? { ...item, selected } : item,
+    );
+  }
+
+  function toggleSelectAll(e: Event) {
+    const selected = (e.target as HTMLInputElement).checked;
+    cart = cart.map((item) => ({ ...item, selected }));
+  }
+
+  function clearSelection() {
+    cart = cart.map((item) => ({ ...item, selected: false }));
+  }
+
+  let selectedItems = $derived(cart.filter((item) => item.selected));
+  let allSelected = $derived(
+    cart.length > 0 && cart.every((item) => item.selected),
+  );
+  let selectedHaveDiscount = $derived(
+    selectedItems.some((item) => item.discountPercent > 0),
+  );
+  let bulkDiscountInput = $state("");
+
+  function applyDiscountToSelected() {
+    if (selectedItems.length === 0) return;
+    const raw = parseFloat(bulkDiscountInput);
+    const pct = Math.min(100, Math.max(0, Number.isFinite(raw) ? raw : 0));
+    cart = cart.map((item) =>
+      item.selected ? { ...item, discountPercent: pct } : item,
+    );
+  }
+
+  function removeDiscountFromSelected() {
+    cart = cart.map((item) =>
+      item.selected ? { ...item, discountPercent: 0 } : item,
+    );
+  }
+
+  /** Per-line money math — mirrors the backend (tax applies to the discounted amount). */
+  function lineValues(item: CartItem) {
+    const lineTotal = item.product.price * item.quantity;
+    const discount = lineTotal * (item.discountPercent / 100);
+    const discounted = lineTotal - discount;
+    const tax = discounted * (item.product.taxRate / 100);
+    return { lineTotal, discount, discounted, tax };
+  }
+
+  let totalDiscount = $derived(
+    cart.reduce((sum, item) => sum + lineValues(item).discount, 0),
+  );
+
   let total = $derived(
     cart.reduce((sum, item) => {
-      const lineTotal = item.product.price * item.quantity;
-      const tax = lineTotal * (item.product.taxRate / 100);
-      return sum + lineTotal + tax;
+      const v = lineValues(item);
+      return sum + v.discounted + v.tax;
     }, 0),
   );
 
@@ -285,6 +348,7 @@
           quantity: item.quantity,
           unit_price: item.product.price,
           tax_rate: item.product.taxRate,
+          discount_percent: item.discountPercent,
         })),
         discount: 0,
         payment_method: paymentMethod,
@@ -298,12 +362,10 @@
       billNumber = result.bill_number;
       showReceipt = true;
 
-      // Compute totals from cart for the receipt.
+      // Compute totals from cart for the receipt (mirrors backend math).
       const subtotal = cart.reduce((s, item) => s + item.product.price * item.quantity, 0);
-      const taxTotal = cart.reduce(
-        (s, item) => s + item.product.price * item.quantity * (item.product.taxRate / 100),
-        0,
-      );
+      const discount = cart.reduce((s, item) => s + lineValues(item).discount, 0);
+      const taxTotal = cart.reduce((s, item) => s + lineValues(item).tax, 0);
       const settings = await loadPrintSettings();
       printReceipt(
         {
@@ -315,10 +377,11 @@
             qty: c.quantity,
             unit_price: c.product.price,
             tax_rate: c.product.taxRate,
+            discount_percent: c.discountPercent,
           })),
           subtotal,
           tax_total: taxTotal,
-          discount: 0,
+          discount,
           grand_total: result.grand_total,
           payment_method: paymentMethod,
         },
@@ -332,6 +395,7 @@
         cart = [];
         paymentMethod = "cash";
         billNumber = "";
+        bulkDiscountInput = "";
         searchInputEl?.focus();
       }, 4000);
     } catch (e: any) {
@@ -435,6 +499,7 @@
 
         <!-- Browse / Picker toggle -->
         <button
+          bind:this={browseButtonEl}
           onclick={() => {
             showProductPicker = !showProductPicker;
             pickerCategory = "";
@@ -581,10 +646,27 @@
 
     <!-- Cart -->
     <Card class="mb-4 min-h-[400px]">
-      <h3 class="text-xl mb-4 flex items-center gap-2">
-        <Receipt class="w-6 h-6 text-primary" />
-        Cart Items ({cart.length})
-      </h3>
+      <div class="flex items-center justify-between gap-3 mb-4">
+        <h3 class="text-xl flex items-center gap-2">
+          <Receipt class="w-6 h-6 text-primary" />
+          Cart Items ({cart.length})
+        </h3>
+        {#if cart.length > 0}
+          <label
+            class="flex items-center gap-2 text-sm cursor-pointer select-none"
+          >
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onchange={toggleSelectAll}
+              class="w-4 h-4 accent-primary cursor-pointer"
+            />
+            <span class="text-muted-foreground"
+              >{allSelected ? "Deselect all" : "Select all"}</span
+            >
+          </label>
+        {/if}
+      </div>
 
       {#if cart.length === 0}
         <div class="text-center py-20">
@@ -595,64 +677,158 @@
           </p>
         </div>
       {:else}
+        <div
+          class="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 mb-4 rounded-lg border-2 transition-colors {selectedItems.length > 0
+            ? 'border-primary bg-primary/5'
+            : 'border-border bg-muted/40'}"
+        >
+          <span class="text-sm font-medium whitespace-nowrap">
+            {selectedItems.length > 0
+              ? `${selectedItems.length} selected`
+              : "Tick items to apply a discount"}
+          </span>
+          <div class="flex items-center gap-2">
+            <div
+              class="flex items-center gap-1 bg-background border-2 border-border rounded-lg focus-within:ring-2 focus-within:ring-ring focus-within:border-primary"
+            >
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                bind:value={bulkDiscountInput}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") applyDiscountToSelected();
+                }}
+                disabled={selectedItems.length === 0}
+                placeholder="0"
+                class="w-20 px-2 py-1.5 bg-transparent text-sm font-medium outline-none disabled:opacity-50"
+                aria-label="Discount percent for selected items"
+              />
+              <span class="pr-2 text-sm text-muted-foreground">%</span>
+            </div>
+            <button
+              onclick={applyDiscountToSelected}
+              disabled={selectedItems.length === 0}
+              class="px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground rounded-lg hover:opacity-90 transition-opacity disabled:opacity-40"
+            >
+              Apply
+            </button>
+            <button
+              onclick={removeDiscountFromSelected}
+              disabled={selectedItems.length === 0 || !selectedHaveDiscount}
+              class="px-3 py-1.5 text-sm font-medium bg-background border-2 border-border rounded-lg hover:border-destructive hover:text-destructive transition-colors disabled:opacity-40"
+            >
+              Remove
+            </button>
+          </div>
+          <button
+            onclick={clearSelection}
+            disabled={selectedItems.length === 0}
+            class="ml-auto text-sm text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+          >
+            Deselect all
+          </button>
+        </div>
+
         <div class="space-y-3">
           {#each cart as item (item.product.id)}
+            {@const v = lineValues(item)}
             <div
               transition:slide={{ duration: 150 }}
               class="p-4 bg-muted rounded-lg border border-border"
             >
-              <div class="flex items-center justify-between mb-3">
-                <div class="flex-1">
-                  <p class="text-lg font-medium">{item.product.name}</p>
-                  <p class="text-sm text-muted-foreground">
-                    {item.product.category}{item.product.sku ? " • " + item.product.sku : ""}{item.product.barcode ? " • " + item.product.barcode : ""}
-                  </p>
-                  <p class="text-primary mt-1">
-                    ₹{item.product.price} each {#if item.product.taxRate > 0}<span
-                        class="text-xs text-muted-foreground"
-                        >(+{item.product.taxRate}% tax)</span
-                      >{/if}
-                  </p>
+              <div class="flex items-center justify-between mb-3 gap-3">
+                <div class="flex items-center gap-3 flex-1 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={item.selected}
+                    onchange={(e) =>
+                      toggleSelect(
+                        item.product.id,
+                        (e.target as HTMLInputElement).checked,
+                      )}
+                    class="w-5 h-5 accent-primary cursor-pointer shrink-0"
+                    aria-label={`Select ${item.product.name}`}
+                  />
+                  <div class="min-w-0">
+                    <p class="text-lg font-medium truncate"
+                      >{item.product.name}</p
+                    >
+                    <p class="text-sm text-muted-foreground">
+                      {item.product.category}{item.product.sku ? " • " + item.product.sku : ""}{item.product.barcode ? " • " + item.product.barcode : ""}
+                    </p>
+                    <p class="text-primary mt-1">
+                      ₹{item.product.price} each {#if item.product.taxRate > 0}<span
+                          class="text-xs text-muted-foreground"
+                          >(+{item.product.taxRate}% tax)</span
+                        >{/if}
+                    </p>
+                  </div>
                 </div>
                 <button
                   onclick={() => removeFromCart(item.product.id)}
-                  class="text-destructive hover:bg-destructive/10 p-2 rounded transition-colors"
+                  class="text-destructive hover:bg-destructive/10 p-2 rounded transition-colors shrink-0"
                 >
                   <Trash2 class="w-5 h-5" />
                 </button>
               </div>
 
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-3">
-                  <button
-                    onclick={() => updateQuantity(item.product.id, -1)}
-                    class="w-10 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors"
-                  >
-                    <Minus class="w-5 h-5" />
-                  </button>
-                  <span class="w-16 text-center text-xl font-medium"
-                    >{item.quantity}</span
-                  >
-                  <button
-                    onclick={() => updateQuantity(item.product.id, 1)}
-                    disabled={item.quantity >= item.product.quantity}
-                    class="w-10 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40"
-                  >
-                    <Plus class="w-5 h-5" />
-                  </button>
-                  <button
-                    onclick={() => updateQuantity(item.product.id, 10)}
-                    disabled={item.quantity + 10 > item.product.quantity}
-                    class="w-12 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 text-sm font-medium"
-                  >
-                    +10
-                  </button>
+              <div class="flex items-center justify-between gap-3">
+                <div class="space-y-2">
+                  <div class="flex items-center gap-3">
+                    <button
+                      onclick={() => updateQuantity(item.product.id, -1)}
+                      class="w-10 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors"
+                    >
+                      <Minus class="w-5 h-5" />
+                    </button>
+                    <span class="w-16 text-center text-xl font-medium"
+                      >{item.quantity}</span
+                    >
+                    <button
+                      onclick={() => updateQuantity(item.product.id, 1)}
+                      disabled={item.quantity >= item.product.quantity}
+                      class="w-10 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40"
+                    >
+                      <Plus class="w-5 h-5" />
+                    </button>
+                    <button
+                      onclick={() => updateQuantity(item.product.id, 10)}
+                      disabled={item.quantity + 10 > item.product.quantity}
+                      class="w-12 h-10 bg-background border-2 border-border rounded-lg flex items-center justify-center hover:bg-primary hover:text-primary-foreground transition-colors disabled:opacity-40 text-sm font-medium"
+                    >
+                      +10
+                    </button>
+                  </div>
+
+                  <div class="flex items-center gap-2 min-h-7">
+                    {#if v.discount > 0}
+                      <span
+                        class="px-2 py-0.5 text-xs font-medium text-destructive bg-destructive/10 border border-destructive/30 rounded-full"
+                      >
+                        -{item.discountPercent}% &middot; -₹{v.discount.toLocaleString()}
+                      </span>
+                      <button
+                        onclick={() => updateDiscount(item.product.id, 0)}
+                        class="text-muted-foreground hover:text-destructive p-1 rounded transition-colors"
+                        aria-label="Remove discount from {item.product.name}"
+                      >
+                        <X class="w-3.5 h-3.5" />
+                      </button>
+                    {/if}
+                  </div>
                 </div>
-                <div class="text-right">
+                <div class="text-right shrink-0">
                   <p class="text-sm text-muted-foreground">Subtotal</p>
                   <p class="text-2xl font-medium text-primary">
-                    ₹{(item.product.price * item.quantity).toLocaleString()}
+                    ₹{v.discounted.toLocaleString()}
                   </p>
+                  {#if v.discount > 0}
+                    <p class="text-xs text-muted-foreground line-through">
+                      ₹{v.lineTotal.toLocaleString()}
+                    </p>
+                  {/if}
                 </div>
               </div>
             </div>
@@ -666,6 +842,15 @@
       class="bg-gradient-to-br from-primary/5 to-secondary/5 border-2 border-primary/20"
     >
       <div class="space-y-4">
+        {#if totalDiscount > 0}
+          <div class="flex justify-between items-center text-sm">
+            <span class="text-muted-foreground">Item Discounts</span>
+            <span class="text-destructive font-medium"
+              >-₹{Math.round(totalDiscount).toLocaleString()}</span
+            >
+          </div>
+        {/if}
+
         <div
           class="flex justify-between items-center pb-4 border-b-2 border-border"
         >

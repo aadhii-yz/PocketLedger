@@ -532,6 +532,32 @@
       {
         "help": "",
         "hidden": false,
+        "id": "number4117740127",
+        "max": null,
+        "min": null,
+        "name": "discount_percent",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
+        "id": "number4117740128",
+        "max": null,
+        "min": null,
+        "name": "discount_amount",
+        "onlyInt": false,
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "number"
+      },
+      {
+        "help": "",
+        "hidden": false,
         "id": "number1034667741",
         "max": null,
         "min": null,
