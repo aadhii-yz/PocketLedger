@@ -82,7 +82,7 @@
     products = [];
     try {
       const [productRecords, stockRecords, shopRecord] = await Promise.all([
-        pb.collection("products").getFullList({ expand: "category" }),
+        pb.collection("products").getFullList({ filter: "is_active = true", expand: "category" }),
         pb.collection("stock").getFullList({ filter: `location = "${shopId}"` }),
         pb.collection("locations").getOne(shopId),
       ]);

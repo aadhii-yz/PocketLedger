@@ -105,7 +105,9 @@
         customFetch(`/stock/alerts?location_id=${shopId}`),
       ]);
 
-      shopStock = stockRecords.map((s: any) => ({
+      shopStock = (stockRecords as any[])
+        .filter((s) => !s.expand?.product || s.expand.product.is_active !== false)
+        .map((s: any) => ({
         stockId: s.id,
         productId: s.product,
         name: s.expand?.product?.name || "Unknown",

@@ -216,7 +216,7 @@
           [
             pb
               .collection("products")
-              .getFullList({ expand: "category", sort: "name" }),
+              .getFullList({ filter: "is_active = true", expand: "category", sort: "name" }),
             pb.collection("stock").getFullList({ expand: "product,product.category,location" }),
             pb.collection("locations").getFullList({ sort: "name" }),
             pb.collection("vendors").getFullList({ sort: "name" }),
@@ -255,7 +255,10 @@
       const locationMap = new Map(locations.map((l) => [l.id, l.name]));
 
       // Build one row per (product, location) combination.
-      products = stockRecords.map((s: any) => {
+      // Soft-deleted products (is_active = false) are hidden everywhere.
+      products = (stockRecords as any[])
+        .filter((s) => !s.expand?.product || s.expand.product.is_active !== false)
+        .map((s: any) => {
         const p = s.expand?.product;
         return {
           id: p?.id || s.product,

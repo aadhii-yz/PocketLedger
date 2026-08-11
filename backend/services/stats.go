@@ -172,6 +172,7 @@ func GetLowStock(app core.App, locationId string) ([]LowStockItem, error) {
 		JOIN products p ON p.id = s.product
 		WHERE s.low_stock_threshold > 0
 		  AND s.quantity <= s.low_stock_threshold
+		  AND p.is_active = 1
 		  %s
 		ORDER BY (s.quantity - s.low_stock_threshold) ASC
 	`, locationFilter)).Bind(params).All(&items)

@@ -47,7 +47,7 @@ Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock
 | POST | `/transfers/create` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/complete` | admin, manager, stock_entry |
 | POST | `/transfers/{id}/cancel` | admin, manager, stock_entry |
-| POST | `/transfers/{id}/delete` | admin, manager, stock_entry — **empty transfers only** (line items all cascade-deleted when their products were deleted; the handler refuses any transfer that still has items) |
+| POST | `/transfers/{id}/delete` | admin, manager, stock_entry — **empty transfers only** (the handler refuses any transfer that still has items; since products are soft-deleted, transfer items now always remain, so transfers can no longer be emptied via product deletion) |
 | GET | `/stats/dashboard` | all (auth) |
 | GET | `/users` | admin, manager |
 | POST | `/logs` | all (auth) |
@@ -57,7 +57,7 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 
 - **Writes are transactional.** `CreateBill`, `ReturnBill`, `DeleteBill`, `AdjustStock`, `CreateTransfer`, `CompleteTransfer`, `CancelTransfer`, `DeleteTransfer` run in `app.RunInTransaction`; the `system_logs` record is written inside the same tx (`txApp.Save`) so it rolls back with the operation. Logs older than 90 days are pruned at startup.
 - **Stock integrity.** `stock_movements` is the audit source of truth. `sale`/`transfer_in`/`transfer_out` movements are written only by the billing/transfer handlers and `return` movements only by the billing return handler (`POST /bills/return`); `POST /stock/adjust` accepts only `purchase|adjustment`; thresholds are set only via `POST /stock/threshold`. There is now a DB-level unique index on `stock(product, location)`.
-- **Pre-delete hooks** (`main.go`): deleting a `product` **cascades** to `stock`, `stock_movements`, `bill_items`, `bill_return_items`, `stock_transfer_items`; deleting a `location` referenced by stock, bills, or transfers is **blocked**.
+- **Product deletion is a soft delete** (`main.go`): deleting a `product` that is referenced by `stock`, `stock_movements`, `bill_items`, `bill_return_items`, or `stock_transfer_items` flags it `is_active = false` instead of removing it — history and revenue stats keep their references, and the record stays resolvable for lookups (barcode, stats joins). Unreferenced products are hard-deleted. Every active product list in the frontend filters `is_active = true` (catalog, POS, transfers, warehouse, inventory, shop stock); low-stock alerts also exclude inactive products. New products default to `is_active = true` via an `OnRecordCreateRequest` hook. Deleting a `location` referenced by stock, bills, or transfers is **blocked**.
 - **Raw SQL** always uses `dbx.Params` binding — never string-concatenate user input. `services/stats.go` runs raw SQL for dashboard/low-stock queries; `services.NextBillNumber`/`NextTransferNumber` produce `INV-%04d`/`TRF-%04d` with retry loops on unique collisions (not gap-safe under concurrency — acceptable for single-store).
 - `backend/pb_data/` holds live SQLite databases — never edit directly. `backend/pb_public/` is the built SPA served statically.
 - `GET /users` (`handlers/users.go`) returns all users including email via `FindRecordsByFilter`, bypassing PocketBase's email-hiding for non-superusers.
@@ -101,7 +101,7 @@ PocketBase collections (14; schema bootstrapped in `collections/schema.go`, seri
 | `locations` | Warehouse and shop locations (`type`: warehouse\|shop, `is_active`) |
 | `users` | Extended PocketBase auth with `role` and `assigned_shop` (RelationField → locations, pos users only) |
 | `categories` | Product categories |
-| `products` | Product catalogue (SKU, barcode, prices, tax rate, `details` JSON object for key-value attributes) |
+| `products` | Product catalogue (SKU, barcode, prices, tax rate, `details` JSON object for key-value attributes, `is_active` — false = soft-deleted, hidden from all active lists) |
 | `stock` | Current quantity per (product, location) pair + low-stock threshold |
 | `vendors` | Suppliers for purchase batches (name, phone, address, note) |
 | `stock_batches` | Purchase batch header (`batch_number` PUR-{date}-{NNN} auto or `{Vendor} - {date}` label, vendor, location, item_count, total_quantity) |

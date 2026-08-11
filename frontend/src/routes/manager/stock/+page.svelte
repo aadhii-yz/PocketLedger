@@ -107,7 +107,7 @@
           pb
             .collection("stock")
             .getFullList({ expand: "product,product.category" }),
-          pb.collection("products").getFullList({ expand: "category" }),
+          pb.collection("products").getFullList({ filter: "is_active = true", expand: "category" }),
           pb.collection("locations").getFullList({ sort: "name" }),
         ]);
 
@@ -145,7 +145,11 @@
         }));
 
         // ── Stock rows ──
-        stockRows = (stockRecords as any[]).map((s) => ({
+        stockRows = (stockRecords as any[])
+          .filter(
+            (s) => !s.expand?.product || s.expand.product.is_active !== false,
+          )
+          .map((s) => ({
           id: s.id,
           productName: s.expand?.product?.name || "Unknown",
           sku: s.expand?.product?.sku || "",

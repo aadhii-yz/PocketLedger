@@ -154,6 +154,7 @@ func ensureProducts(app core.App) error {
 		col.Fields.Add(&core.NumberField{Name: "tax_rate"})
 		col.Fields.Add(&core.JSONField{Name: "details"})
 		col.Fields.Add(&core.FileField{Name: "image", MaxSelect: 1, MaxSize: 5242880})
+		col.Fields.Add(&core.BoolField{Name: "is_active"})
 		col.Fields.Add(&core.AutodateField{Name: "created", OnCreate: true})
 		col.Indexes = append(col.Indexes,
 			"CREATE UNIQUE INDEX idx_products_sku ON {{products}} (sku)",
@@ -200,6 +201,18 @@ func ensureProducts(app core.App) error {
 		changed = true
 	}
 
+	hasIsActiveField := false
+	for _, f := range col.Fields {
+		if f.GetName() == "is_active" {
+			hasIsActiveField = true
+			break
+		}
+	}
+	if !hasIsActiveField {
+		col.Fields.Add(&core.BoolField{Name: "is_active"})
+		changed = true
+	}
+
 	hasCreatedField := false
 	for _, f := range col.Fields {
 		if f.GetName() == "created" {
@@ -223,6 +236,15 @@ func ensureProducts(app core.App) error {
 		db := app.DB()
 		if _, err := db.NewQuery(
 			"UPDATE products SET created = datetime('now') WHERE created IS NULL OR created = ''",
+		).Execute(); err != nil {
+			return err
+		}
+	}
+	// Existing products were all active before is_active existed.
+	if !hasIsActiveField {
+		db := app.DB()
+		if _, err := db.NewQuery(
+			"UPDATE products SET is_active = 1 WHERE is_active = 0 OR is_active IS NULL",
 		).Execute(); err != nil {
 			return err
 		}

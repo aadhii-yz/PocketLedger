@@ -50,6 +50,7 @@ export const ProductSchema = z.object({
   tax_rate: z.number().optional(),
   details: z.record(z.string(), z.string()).optional(),
   image: z.string().optional(),
+  is_active: z.boolean().optional(),
 });
 
 export const StockSchema = z.object({

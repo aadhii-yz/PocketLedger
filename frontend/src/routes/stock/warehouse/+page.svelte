@@ -91,7 +91,7 @@
           filter: `location = "${warehouseId}"`,
           expand: "product,product.category",
         }),
-        pb.collection("products").getFullList({ sort: "name" }),
+        pb.collection("products").getFullList({ filter: "is_active = true", sort: "name" }),
       ]);
 
       products = productRecords.map((p: any) => ({
@@ -101,7 +101,9 @@
         barcode: p.barcode || "",
       }));
 
-      stock = stockRecords.map((s: any) => ({
+      stock = (stockRecords as any[])
+        .filter((s) => !s.expand?.product || s.expand.product.is_active !== false)
+        .map((s: any) => ({
         stockId: s.id,
         productId: s.product,
         name: s.expand?.product?.name || "Unknown",

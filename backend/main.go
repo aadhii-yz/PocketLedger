@@ -16,19 +16,50 @@ import (
 func main() {
 	app := pocketbase.New()
 
-	// Cascade-delete related records when a product is deleted.
-	// stock_movements has product as Required: true, so PocketBase blocks the
-	// delete without this cleanup. stock, bill_items, and stock_transfer_items
-	// are also cleaned up to avoid dangling references.
-	app.OnRecordDelete("products").BindFunc(func(e *core.RecordEvent) error {
-		id := e.Record.Id
-		for _, table := range []string{"stock", "stock_movements", "bill_items", "bill_return_items", "stock_transfer_items"} {
-			if _, err := app.DB().NewQuery("DELETE FROM " + table + " WHERE product = {:id}").
-				Bind(dbx.Params{"id": id}).Execute(); err != nil {
-				return err
-			}
+	// New products are active by default — is_active only turns false via the
+	// soft delete below. The products form never sends it, so default it when
+	// the create request omits it.
+	app.OnRecordCreateRequest("products").BindFunc(func(e *core.RecordRequestEvent) error {
+		info, err := e.RequestInfo()
+		if err != nil {
+			return err
+		}
+		if _, ok := info.Body["is_active"]; !ok {
+			e.Record.Set("is_active", true)
 		}
 		return e.Next()
+	})
+
+	// Product deletion is a soft delete whenever the product is referenced by
+	// data that must keep history (stock, movements, bills, returns, transfers):
+	// the record is flagged is_active = false instead of being removed, so
+	// revenue and audit data stay correct. Unreferenced products are
+	// hard-deleted. Soft-deleted products are hidden from active lists via
+	// is_active filters; they still resolve for history/stats lookups.
+	app.OnRecordDelete("products").BindFunc(func(e *core.RecordEvent) error {
+		id := e.Record.Id
+		referenced := false
+		for _, table := range []string{"stock", "stock_movements", "bill_items", "bill_return_items", "stock_transfer_items"} {
+			var count int
+			if err := app.DB().NewQuery("SELECT COUNT(*) FROM " + table + " WHERE product = {:id}").
+				Bind(dbx.Params{"id": id}).Row(&count); err != nil {
+				return err
+			}
+			if count > 0 {
+				referenced = true
+				break
+			}
+		}
+		if !referenced {
+			// Nothing references it: allow the hard delete.
+			return e.Next()
+		}
+		// Soft delete — skip the rest of the chain so the record is kept.
+		e.Record.Set("is_active", false)
+		if err := app.Save(e.Record); err != nil {
+			return err
+		}
+		return nil
 	})
 
 	// Prevent deleting vendors that are still referenced by purchase batches.

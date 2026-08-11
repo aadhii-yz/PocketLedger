@@ -191,7 +191,7 @@
       const [productRecords, categoryRecords] = await Promise.all([
         pb
           .collection("products")
-          .getFullList({ expand: "category", sort: "-created" }),
+          .getFullList({ filter: "is_active = true", expand: "category", sort: "-created" }),
         pb.collection("categories").getFullList({ sort: "name" }),
       ]);
       const cats: Category[] = categoryRecords.map((c: any) => ({
@@ -520,7 +520,12 @@
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Are you sure you want to delete this product?")) return;
+    if (
+      !confirm(
+        "Delete this product? It will be removed from the catalog; its sales, stock and transfer history is preserved.",
+      )
+    )
+      return;
     try {
       await pb.collection("products").delete(id);
       products = products.filter((p) => p.id !== id);

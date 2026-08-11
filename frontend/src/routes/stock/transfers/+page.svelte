@@ -245,7 +245,7 @@
           pb
             .collection("locations")
             .getFullList({ filter: "is_active = true", sort: "name" }),
-          pb.collection("products").getFullList({ sort: "name" }),
+          pb.collection("products").getFullList({ filter: "is_active = true", sort: "name" }),
           customFetch("/stock/batches"),
         ]);
       transfers = transferRecords;
