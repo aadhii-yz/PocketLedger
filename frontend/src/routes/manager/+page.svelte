@@ -12,6 +12,7 @@
     ShoppingBag,
     ArrowRight,
     Users,
+    X,
   } from "lucide-svelte";
   import { customFetch, pb } from "$lib/pb";
   import { goto } from "$app/navigation";
@@ -67,6 +68,7 @@
   let loading = $state(true);
   let shops = $state<ShopOption[]>([]);
   let selectedShopId = $state("");
+  let showLowStockModal = $state(false);
 
   async function fetchDashboardData() {
     const shopParam = selectedShopId ? `?shop_id=${selectedShopId}` : "";
@@ -267,7 +269,7 @@
           />
         </div>
         <div
-          onclick={() => goto("/manager/stock")}
+          onclick={() => (showLowStockModal = true)}
           class="cursor-pointer"
           aria-hidden="true"
         >
@@ -330,39 +332,77 @@
         </Card>
       </div>
 
-      <!-- Low Stock Alert -->
-      {#if lowStock.length > 0}
-        <Card>
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-lg md:text-xl">Low Stock Alerts</h3>
+    {/if}
+
+    {#if showLowStockModal}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <div
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+        onclick={() => (showLowStockModal = false)}
+        role="presentation"
+      >
+        <div
+          class="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+          onclick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Low Stock Alerts"
+        >
+          <div class="px-5 pt-5 pb-3 border-b border-gray-100 flex items-start justify-between">
+            <div>
+              <h2 class="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <AlertTriangle class="w-5 h-5 text-destructive" />
+                Low Stock Alerts
+              </h2>
+              <p class="text-sm text-gray-500 mt-0.5">
+                {lowStock.length} {lowStock.length === 1 ? "item" : "items"} need reorder
+              </p>
+            </div>
             <button
-              onclick={() => goto("/manager/stock")}
-              class="text-primary hover:underline flex items-center gap-1 text-sm"
+              onclick={() => (showLowStockModal = false)}
+              class="p-1 rounded-lg hover:bg-gray-100 transition-colors"
+              aria-label="Close"
             >
-              View All <ArrowRight class="w-4 h-4" />
+              <X class="w-5 h-5 text-gray-500" />
             </button>
           </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {#each lowStock.slice(0, 3) as product (product.id)}
-              <div
-                class="p-4 bg-red-50 border border-red-200 rounded-lg transition-transform hover:scale-[1.02]"
-              >
-                <div class="flex justify-between items-start mb-2">
-                  <div class="flex-1">
-                    <p class="font-medium text-sm">{product.name}</p>
-                    <p class="text-xs text-muted-foreground">
-                      {product.category}
-                    </p>
-                  </div>
-                  <AlertTriangle class="w-5 h-5 text-destructive" />
-                </div>
-                <span class="text-destructive font-medium text-sm"
-                  >{product.currentStock} units left</span
+
+          <div class="px-2 py-2 max-h-96 overflow-y-auto">
+            {#if lowStock.length === 0}
+              <p class="text-sm text-gray-400 text-center py-8">
+                All items are adequately stocked
+              </p>
+            {:else}
+              {#each lowStock as product (product.id)}
+                <div
+                  class="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl hover:bg-gray-50 transition-colors"
                 >
-              </div>
-            {/each}
+                  <div class="flex-1 min-w-0">
+                    <p class="text-sm font-medium text-gray-900 truncate">
+                      {product.name}
+                    </p>
+                    {#if product.category}
+                      <p class="text-xs text-gray-500 truncate">{product.category}</p>
+                    {/if}
+                  </div>
+                  <span class="text-sm font-medium text-destructive whitespace-nowrap">
+                    {product.currentStock} units left
+                  </span>
+                </div>
+              {/each}
+            {/if}
           </div>
-        </Card>
-      {/if}
+
+          <div class="px-5 py-4 border-t border-gray-100">
+            <button
+              onclick={() => goto("/manager/stock")}
+              class="w-full py-2.5 text-sm font-semibold text-white rounded-xl hover:opacity-90 transition-all"
+              style="background: linear-gradient(135deg, #8B2635 0%, #a03040 100%)"
+            >
+              Manage Stock
+            </button>
+          </div>
+        </div>
+      </div>
     {/if}
 

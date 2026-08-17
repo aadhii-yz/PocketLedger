@@ -200,7 +200,7 @@
   );
   let filteredProductOptions = $derived.by(() => {
     const q = productSearch.trim().toLowerCase();
-    if (!q) return [];
+    if (!q) return products;
     return products.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
@@ -453,14 +453,14 @@
                       bind:this={productSearchInputEl}
                       onkeydown={handleProductSearchKeydown}
                       oninput={() => (showProductDropdown = true)}
-                      onfocus={() => { if (productSearch.trim()) showProductDropdown = true; }}
+                      onfocus={() => (showProductDropdown = true)}
                       onblur={() => setTimeout(() => (showProductDropdown = false), 150)}
                       placeholder="Search by name, SKU or scan barcode…"
                       class="w-full pl-9 pr-4 py-2.5 bg-input-background border border-border rounded-lg outline-none focus:ring-2 focus:ring-ring transition-all text-sm"
                     />
                     {#if showProductDropdown && filteredProductOptions.length > 0}
                       <div
-                        class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
+                        class="absolute z-40 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
                       >
                         {#each filteredProductOptions.slice(0, 20) as p (p.id)}
                           <button

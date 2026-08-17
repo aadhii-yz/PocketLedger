@@ -407,7 +407,7 @@
   }
 
   function focusBatchRow(index: number) {
-    batchRowSearch = { index, query: "", open: false };
+    batchRowSearch = { index, query: "", open: true };
   }
 
   function selectBatchItem(product: { id: string; name: string; sku: string; barcode: string }) {
@@ -651,16 +651,16 @@
   // products and the row being edited).
   let batchFilteredOptions = $derived.by(() => {
     const q = batchRowSearch.query.trim().toLowerCase();
-    if (!q) return [];
     const selectedIds = new Set(
       batchForm.items.map((i) => i.product_id).filter(Boolean),
     );
-    return uniqueProducts.filter(
+    const pool = uniqueProducts.filter((p) => !selectedIds.has(p.id));
+    if (!q) return pool;
+    return pool.filter(
       (p) =>
-        !selectedIds.has(p.id) &&
-        (p.name.toLowerCase().includes(q) ||
-          p.sku.toLowerCase().includes(q) ||
-          p.barcode.toLowerCase().includes(q)),
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        p.barcode.toLowerCase().includes(q),
     );
   });
 
@@ -1765,9 +1765,9 @@
             </div>
 
             <!-- Line items -->
-            <div class="border border-border rounded-lg overflow-hidden">
+            <div class="border border-border rounded-lg">
               <div
-                class="px-4 py-2.5 bg-muted/50 border-b border-border text-sm font-medium flex items-center justify-between"
+                class="px-4 py-2.5 bg-muted/50 border-b border-border text-sm font-medium flex items-center justify-between rounded-t-lg"
               >
                 <span>Products</span>
                 <span class="text-xs text-muted-foreground font-normal">
@@ -1840,7 +1840,7 @@
                           />
                           {#if batchRowSearch.index === i && batchRowSearch.open && batchFilteredOptions.length > 0}
                             <div
-                              class="absolute z-20 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
+                              class="absolute z-40 top-full left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-background border border-border rounded-lg shadow-lg"
                             >
                               {#each batchFilteredOptions.slice(0, 20) as p (p.id)}
                                 <button
@@ -1884,7 +1884,7 @@
               </div>
 
               <div
-                class="px-4 py-2.5 border-t border-border flex items-center justify-between bg-muted/30"
+                class="px-4 py-2.5 border-t border-border flex items-center justify-between bg-muted/30 rounded-b-lg"
               >
                 <Button type="button" variant="outline" onclick={addBatchItem}>
                   <Plus class="w-4 h-4" />

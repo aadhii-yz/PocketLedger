@@ -39,6 +39,14 @@
     Receipt,
   } from "lucide-svelte";
 
+  interface StockLocationInfo {
+    locationId: string;
+    locationName: string;
+    quantity: number;
+    lowStockThreshold: number;
+    low: boolean;
+  }
+
   interface Product {
     id: string;
     name: string;
@@ -52,6 +60,7 @@
     details: Record<string, string>;
     totalStock: number;
     lowStock: boolean;
+    stockByLocation: StockLocationInfo[];
   }
 
   let products = $state<Product[]>([]);
@@ -73,6 +82,12 @@
   let printCopies = $state(1);
   let printSize = $state("");
   let printSaving = $state(false);
+
+  // ── Product details popup ─────────────────────────────────────────────────
+  let selectedProduct = $state<Product | null>(null);
+  let productSales = $state<{ locationName: string; units: number }[]>([]);
+  let salesLoading = $state(false);
+  let salesError = $state("");
 
   // ── Actions column: fixed icons on desktop, kebab menu below 1080px ────────
   let compactActions = $state(false);
@@ -207,17 +222,19 @@
         name: l.name,
         type: l.type,
       }));
+      const locationNameMap = new Map(locations.map((l) => [l.id, l.name]));
       if (!formData.initialLocation && locations.length > 0) {
         formData.initialLocation = locations[0].id;
       }
       const stockRecords = await pb
         .collection("stock")
-        .getFullList({ fields: "product,quantity,low_stock_threshold" });
+        .getFullList({ fields: "product,location,quantity,low_stock_threshold" });
 
-      // Aggregate stock per product: total qty + low-stock flag
-      const stockMap = new Map<string, { total: number; low: boolean }>();
+      // Aggregate stock per product: total qty + low-stock flag + per-location breakdown
+      const stockMap = new Map<string, { total: number; low: boolean; locations: StockLocationInfo[] }>();
       for (const s of stockRecords) {
         const pid = s["product"] as string;
+        const locId = s["location"] as string || "";
         const qty = s["quantity"] as number || 0;
         const threshold = s["low_stock_threshold"] as number || 0;
         const existing = stockMap.get(pid);
@@ -228,12 +245,22 @@
           stockMap.set(pid, {
             total: qty,
             low: threshold > 0 && qty <= threshold,
+            locations: [],
+          });
+        }
+        if (locId) {
+          stockMap.get(pid)!.locations.push({
+            locationId: locId,
+            locationName: locationNameMap.get(locId) || locId,
+            quantity: qty,
+            lowStockThreshold: threshold,
+            low: threshold > 0 && qty <= threshold,
           });
         }
       }
 
       products = productRecords.map((p: any) => {
-        const stockInfo = stockMap.get(p.id) || { total: 0, low: false };
+        const stockInfo = stockMap.get(p.id) || { total: 0, low: false, locations: [] };
         return {
           id: p.id,
           name: p.name,
@@ -247,6 +274,7 @@
           details: p.details || {},
           totalStock: stockInfo.total,
           lowStock: stockInfo.low,
+          stockByLocation: stockInfo.locations,
         };
       });
     } catch (e) {
@@ -519,19 +547,86 @@
     showAddForm = true;
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(id: string): Promise<boolean> {
     if (
       !confirm(
         "Delete this product? It will be removed from the catalog; its sales, stock and transfer history is preserved.",
       )
     )
-      return;
+      return false;
     try {
       await pb.collection("products").delete(id);
       products = products.filter((p) => p.id !== id);
+      return true;
     } catch (e: any) {
       alert("Failed to delete: " + e.message);
+      return false;
     }
+  }
+
+  // ── Product details popup ─────────────────────────────────────────────────
+  async function openProductDetails(product: Product) {
+    selectedProduct = product;
+    productSales = [];
+    salesLoading = true;
+    salesError = "";
+    try {
+      // Sale movements store negative quantities; sum per location for units sold.
+      const records = await pb.collection("stock_movements").getFullList({
+        filter: `product = "${product.id}" && type = "sale"`,
+        fields: "location,quantity",
+      });
+      const byLoc = new Map<string, number>();
+      for (const m of records) {
+        const locId = m["location"] as string || "";
+        if (!locId) continue;
+        const qty = (m["quantity"] as number) || 0;
+        byLoc.set(locId, (byLoc.get(locId) || 0) + Math.abs(qty));
+      }
+      productSales = [...byLoc.entries()]
+        .map(([locId, units]) => ({
+          locationName: locations.find((l) => l.id === locId)?.name || locId,
+          units,
+        }))
+        .sort((a, b) => b.units - a.units);
+    } catch {
+      salesError = "Failed to load sales data";
+    } finally {
+      salesLoading = false;
+    }
+  }
+
+  function closeProductDetails() {
+    selectedProduct = null;
+    productSales = [];
+    salesError = "";
+  }
+
+  function popupEdit() {
+    const p = selectedProduct;
+    if (!p) return;
+    closeProductDetails();
+    handleEdit(p);
+  }
+
+  function popupDuplicate() {
+    const p = selectedProduct;
+    if (!p) return;
+    closeProductDetails();
+    handleDuplicate(p);
+  }
+
+  function popupPrint() {
+    const p = selectedProduct;
+    if (!p) return;
+    closeProductDetails();
+    openPrintDialog(p);
+  }
+
+  async function popupDelete() {
+    const p = selectedProduct;
+    if (!p) return;
+    if (await handleDelete(p.id)) closeProductDetails();
   }
 
   function handleWindowKeydown(e: KeyboardEvent) {
@@ -1171,28 +1266,40 @@
             {:else}
               <div class="flex gap-1 shrink-0">
                 <button
-                  onclick={() => handleEdit(row)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleEdit(row);
+                  }}
                   class="p-2 shrink-0 hover:bg-muted rounded transition-colors"
                   title="Edit"
                 >
                   <Edit class="w-4 h-4 text-primary" />
                 </button>
                 <button
-                  onclick={() => handleDuplicate(row)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleDuplicate(row);
+                  }}
                   class="p-2 shrink-0 hover:bg-muted rounded transition-colors"
                   title="Duplicate"
                 >
                   <Copy class="w-4 h-4 text-primary" />
                 </button>
                 <button
-                  onclick={() => handlePrintBarcode(row)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handlePrintBarcode(row);
+                  }}
                   class="p-2 shrink-0 hover:bg-muted rounded transition-colors"
                   title="Print Barcode"
                 >
                   <Printer class="w-4 h-4 text-secondary" />
                 </button>
                 <button
-                  onclick={() => handleDelete(row.id)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    handleDelete(row.id);
+                  }}
                   class="p-2 shrink-0 hover:bg-muted rounded transition-colors"
                   title="Delete"
                 >
@@ -1205,7 +1312,15 @@
           {/if}
         {/snippet}
 
-        <DataTable data={filteredProducts} {columns} {cell} sortable paginated pageSize={20} />
+        <DataTable
+          data={filteredProducts}
+          {columns}
+          {cell}
+          sortable
+          paginated
+          pageSize={20}
+          onrowclick={openProductDetails}
+        />
       {/if}
     </Card>
 
@@ -1368,6 +1483,209 @@
           </Button>
         </div>
       </form>
+    </div>
+  </div>
+{/if}
+
+<!-- ═══ Product Details Modal ═══════════════════════════════════════════════ -->
+{#if selectedProduct}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div
+    role="presentation"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    onclick={closeProductDetails}
+  >
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div
+      role="dialog"
+      aria-modal="true"
+      class="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-background rounded-xl shadow-2xl"
+      onclick={(e) => e.stopPropagation()}
+    >
+      <div
+        class="sticky top-0 bg-background border-b border-border px-5 py-4 flex items-center justify-between z-30"
+      >
+        <div>
+          <h3 class="text-lg font-semibold flex items-center gap-2">
+            <Package class="w-5 h-5 text-primary" />
+            {selectedProduct.name}
+          </h3>
+          <p class="text-sm text-muted-foreground">
+            {selectedProduct.sku}
+            {#if selectedProduct.category}
+              · <span class="text-primary">{selectedProduct.category}</span>
+            {/if}
+          </p>
+        </div>
+        <button
+          onclick={closeProductDetails}
+          class="p-2 hover:bg-muted rounded-lg transition-colors"
+          aria-label="Close"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      <div class="p-5 space-y-6">
+        <!-- Summary grid -->
+        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">SKU</p>
+            <p class="font-mono text-sm mt-0.5 flex items-center gap-1.5">
+              <Barcode class="w-4 h-4 text-primary shrink-0" />
+              {selectedProduct.sku || "—"}
+            </p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Barcode</p>
+            <p class="font-mono text-sm mt-0.5">{selectedProduct.barcode || "—"}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Category</p>
+            <p class="mt-0.5">
+              {#if selectedProduct.category}
+                <span class="px-2 py-1 bg-primary/10 text-primary rounded text-sm"
+                  >{selectedProduct.category}</span
+                >
+              {:else}
+                <span class="text-sm text-muted-foreground">—</span>
+              {/if}
+            </p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Selling Price</p>
+            <p class="text-sm font-medium mt-0.5">₹{selectedProduct.sellingPrice.toLocaleString()}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Cost Price</p>
+            <p class="text-sm font-medium mt-0.5">₹{selectedProduct.costPrice.toLocaleString()}</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Tax</p>
+            <p class="text-sm font-medium mt-0.5">{selectedProduct.taxRate}%</p>
+          </div>
+          <div>
+            <p class="text-xs text-muted-foreground uppercase tracking-wide">Total Stock</p>
+            <p
+              class="text-sm font-semibold mt-0.5 {selectedProduct.totalStock === 0
+                ? 'text-destructive'
+                : selectedProduct.lowStock
+                  ? 'text-amber-600'
+                  : 'text-green-600'}"
+            >
+              {#if selectedProduct.lowStock && selectedProduct.totalStock > 0}
+                <AlertCircle class="w-3.5 h-3.5 inline -mt-0.5 mr-1" />
+              {/if}
+              {selectedProduct.totalStock}
+              {#if selectedProduct.lowStock}
+                <span class="text-xs font-normal text-amber-600">(low)</span>
+              {/if}
+            </p>
+          </div>
+        </div>
+
+        <!-- Key-value details -->
+        {#if Object.keys(selectedProduct.details || {}).length > 0}
+          <div>
+            <h4 class="text-sm font-medium text-muted-foreground mb-2">Product Details</h4>
+            <div class="border border-border rounded-lg overflow-hidden">
+              {#each Object.entries(selectedProduct.details) as [key, value], i}
+                <div class="flex px-4 py-2 text-sm {i > 0 ? 'border-t border-border' : ''}">
+                  <span class="w-1/3 text-muted-foreground">{key}</span>
+                  <span class="w-2/3 font-medium">{value}</span>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        <!-- Stock by locations -->
+        <div>
+          <h4 class="text-sm font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+            <Store class="w-4 h-4" /> Stock by Location
+          </h4>
+          {#if selectedProduct.stockByLocation.length === 0}
+            <p class="text-sm text-muted-foreground italic">No stock recorded at any location.</p>
+          {:else}
+            <div class="border border-border rounded-lg overflow-hidden">
+              {#each selectedProduct.stockByLocation as loc, i}
+                <div
+                  class="flex items-center justify-between px-4 py-2.5 text-sm {i > 0 ? 'border-t border-border' : ''}"
+                >
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium">{loc.locationName}</span>
+                    {#if loc.lowStockThreshold > 0}
+                      <span class="text-xs text-muted-foreground">reorder at {loc.lowStockThreshold}</span>
+                    {/if}
+                  </div>
+                  <span
+                    class="tabular-nums font-medium {loc.quantity === 0
+                      ? 'text-destructive'
+                      : loc.low
+                        ? 'text-amber-600'
+                        : 'text-green-600'}"
+                  >
+                    {#if loc.low && loc.quantity > 0}
+                      <AlertCircle class="w-3.5 h-3.5 inline -mt-0.5 mr-1" />
+                    {/if}
+                    {loc.quantity}
+                  </span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <!-- Sales by location -->
+        <div>
+          <h4 class="text-sm font-medium text-muted-foreground mb-2 flex items-center gap-1.5">
+            <TrendingUp class="w-4 h-4" /> Sales by Location
+          </h4>
+          {#if salesLoading}
+            <div class="flex items-center gap-2 text-sm text-muted-foreground">
+              <span
+                class="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin"
+              ></span>
+              Loading sales…
+            </div>
+          {:else if salesError}
+            <p class="text-sm text-destructive">{salesError}</p>
+          {:else if productSales.length === 0}
+            <p class="text-sm text-muted-foreground italic">No sales recorded for this product.</p>
+          {:else}
+            <div class="border border-border rounded-lg overflow-hidden">
+              {#each productSales as sale, i}
+                <div
+                  class="flex items-center justify-between px-4 py-2.5 text-sm {i > 0 ? 'border-t border-border' : ''}"
+                >
+                  <span class="font-medium">{sale.locationName}</span>
+                  <span class="tabular-nums font-medium">{sale.units} sold</span>
+                </div>
+              {/each}
+              <div class="flex items-center justify-between px-4 py-2.5 text-sm font-semibold border-t border-border bg-muted/40">
+                <span>Total</span>
+                <span class="tabular-nums">
+                  {productSales.reduce((sum, s) => sum + s.units, 0)} sold
+                </span>
+              </div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Actions -->
+        <div class="flex flex-wrap gap-2 pt-1 border-t border-border">
+          <Button icon={Edit} onclick={popupEdit}>Edit</Button>
+          <Button variant="outline" icon={Copy} onclick={popupDuplicate}>Duplicate</Button>
+          <Button variant="outline" icon={Printer} onclick={popupPrint}>Print Barcode</Button>
+          <button
+            type="button"
+            onclick={popupDelete}
+            class="flex items-center gap-2 px-6 py-2.5 rounded-lg transition-all duration-200 bg-destructive text-destructive-foreground hover:opacity-90 hover:scale-[1.02] active:scale-[0.98]"
+          >
+            <Trash2 class="w-5 h-5" /> Delete
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 {/if}

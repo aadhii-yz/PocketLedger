@@ -19,6 +19,7 @@
   } from "lucide-svelte";
   import DataTable from "$lib/components/DataTable.svelte";
   import RowsPerPageSelector from "$lib/components/RowsPerPageSelector.svelte";
+  import BillDetailModal from "$lib/components/BillDetailModal.svelte";
   import {
     Receipt,
     Printer,
@@ -70,6 +71,11 @@
   let billsTotalPages = $state(1);
   let billsLoading = $state(false);
   let billsPerPage = $state(10);
+
+  // ── Bill Detail Modal ──
+  let selectedBill = $state<Bill | null>(null);
+  const role = (pb.authStore.record as any)?.role ?? "";
+  const isManager = role === "manager" || role === "admin";
 
   const statusColors: Record<string, string> = {
     paid: "bg-green-100 text-green-800",
@@ -352,8 +358,16 @@
             externalPage={billsPage}
             externalTotalPages={billsTotalPages}
             onpagechange={(p) => loadBills(p)}
+            onrowclick={(row: Bill) => (selectedBill = row)}
           />
         {/if}
       </Card>
     {/if}
+
+    <BillDetailModal
+      bill={selectedBill}
+      onclose={() => (selectedBill = null)}
+      canDelete={isManager}
+      ondeleted={() => loadBills(billsPage)}
+    />
 
