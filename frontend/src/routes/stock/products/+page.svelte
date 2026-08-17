@@ -201,6 +201,45 @@
     initialLocation: "",
   });
 
+  // ── Duplicate name check (live, against the loaded active catalog) ─────────
+  let duplicateName = $derived.by(() => {
+    const name = formData.name.trim().toLowerCase();
+    if (!name || !showAddForm) return null;
+    return (
+      products.find(
+        (p) => p.id !== editingProduct?.id && p.name.trim().toLowerCase() === name,
+      ) ?? null
+    );
+  });
+
+  // ── Similar-name suggestions (ranked; exact match is handled above) ────────
+  // rank order: starts-with typed > substring position > all typed words present
+  let similarNames = $derived.by(() => {
+    const typed = formData.name.trim().toLowerCase();
+    if (!typed || !showAddForm) return [];
+    const words = typed.split(/\s+/).filter((w) => w.length >= 2);
+    const out: { product: Product; pos: number }[] = [];
+    for (const p of products) {
+      if (p.id === editingProduct?.id || p.id === duplicateName?.id) continue;
+      const n = p.name.trim().toLowerCase();
+      if (!n) continue;
+      if (n.startsWith(typed)) {
+        out.push({ product: p, pos: 0 });
+      } else {
+        const idx = n.indexOf(typed);
+        if (idx >= 0) {
+          out.push({ product: p, pos: idx });
+        } else if (words.length > 0 && words.every((w) => n.includes(w))) {
+          out.push({ product: p, pos: 1000 });
+        }
+      }
+    }
+    out.sort(
+      (a, b) => a.pos - b.pos || a.product.name.localeCompare(b.product.name),
+    );
+    return out.slice(0, 5);
+  });
+
   async function loadData() {
     try {
       loading = true;
@@ -751,7 +790,35 @@
           <div class="p-5">
             <form onsubmit={handleSubmit} class="space-y-6">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <Input label="Product Name" bind:value={formData.name} />
+              <div>
+                <Input label="Product Name" bind:value={formData.name} />
+                {#if duplicateName || similarNames.length > 0}
+                  <div class="-mt-5 flex items-start gap-1.5 text-xs text-amber-600">
+                    <AlertCircle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <div>
+                      {#if duplicateName}
+                        <p>
+                          A product named
+                          <strong class="font-semibold">{duplicateName.name}</strong> already
+                          exists{#if duplicateName.sku} — SKU {duplicateName.sku}{/if}.
+                        </p>
+                      {/if}
+                      {#if similarNames.length > 0}
+                        <p class="font-medium {duplicateName ? 'mt-1' : ''}">
+                          Similar products found:
+                        </p>
+                        <ul class="mt-0.5 space-y-0.5 list-disc list-inside">
+                          {#each similarNames as m (m.product.id)}
+                            <li>
+                              {m.product.name}{#if m.product.sku} — SKU {m.product.sku}{/if}
+                            </li>
+                          {/each}
+                        </ul>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+              </div>
               <Input
                 label="SKU"
                 bind:value={formData.sku}
