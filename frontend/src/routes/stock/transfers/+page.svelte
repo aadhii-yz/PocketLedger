@@ -23,6 +23,7 @@
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
+  import { confirmDialog } from "$lib/confirmDialog.svelte";
   import { TransferFormSchema, type Location, type StockBatch, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
 
@@ -432,7 +433,14 @@
   }
 
   async function handleCancel(id: string) {
-    if (!confirm("Cancel this transfer? No stock will be changed.")) return;
+    if (
+      !(await confirmDialog("Cancel this transfer? No stock will be changed.", {
+        title: "Cancel Transfer",
+        confirmText: "Cancel Transfer",
+        danger: false,
+      }))
+    )
+      return;
     errorMsg = "";
     actionMsg = "";
     try {
@@ -448,9 +456,10 @@
   // be deleted; the backend refuses anything with line items left.
   async function handleDeleteTransfer(id: string) {
     if (
-      !confirm(
+      !(await confirmDialog(
         "Delete this transfer? Its products were deleted, so it has no items left.",
-      )
+        { title: "Delete Transfer", confirmText: "Delete Transfer" },
+      ))
     )
       return;
     errorMsg = "";

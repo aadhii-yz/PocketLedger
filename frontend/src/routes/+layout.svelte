@@ -2,6 +2,7 @@
   import "./layout.css";
   import favicon from "$lib/assets/favicon.svg";
   import OfflineIndicator from "$lib/components/OfflineIndicator.svelte";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
   import FluidLayout from "$lib/components/FluidLayout.svelte";
   import { page } from "$app/stores";
@@ -29,6 +30,7 @@
 {/if}
 
 <OfflineIndicator />
+<ConfirmDialog />
 
 <style>
   @media (min-width: 1024px) {

@@ -24,6 +24,7 @@
   import type { Icon } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
+  import { confirmDialog } from "$lib/confirmDialog.svelte";
   import {
     type Location,
     type Vendor,
@@ -526,7 +527,12 @@
   }
 
   async function deleteVendor(id: string) {
-    if (!confirm("Delete this vendor? Its purchase batches keep the vendor name."))
+    if (
+      !(await confirmDialog(
+        "Delete this vendor? Its purchase batches keep the vendor name.",
+        { title: "Delete Vendor", confirmText: "Delete Vendor" },
+      ))
+    )
       return;
     vendorManageError = "";
     try {

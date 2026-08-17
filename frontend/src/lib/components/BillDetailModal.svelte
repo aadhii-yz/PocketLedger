@@ -1,6 +1,7 @@
 <script lang="ts">
   import { AlertCircle, Receipt, Trash2, X } from "lucide-svelte";
   import { customFetch, pb } from "$lib/pb";
+  import { confirmDialog } from "$lib/confirmDialog.svelte";
   import { fade } from "svelte/transition";
 
   interface BillRow {
@@ -139,9 +140,10 @@
   async function handleDelete() {
     if (!bill) return;
     if (
-      !confirm(
+      !(await confirmDialog(
         "Are you sure you want to delete this bill? This action cannot be undone. Stock will be restored.",
-      )
+        { title: "Delete Bill", confirmText: "Delete Bill" },
+      ))
     )
       return;
     deleting = true;

@@ -27,6 +27,7 @@
   } from "lucide-svelte";
   import { pb, customFetch } from "$lib/pb";
   import { printBarcode, loadPrintSettings } from "$lib/print";
+  import { alertDialog, confirmDialog } from "$lib/confirmDialog.svelte";
   import { ProductFormSchema, type Category, type Location, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
@@ -359,7 +360,7 @@
         copies,
       );
     } catch (e: any) {
-      alert('Failed to print: ' + e.message);
+      await alertDialog("Failed to print: " + e.message);
     } finally {
       printSaving = false;
       closePrintDialog();
@@ -549,9 +550,10 @@
 
   async function handleDelete(id: string): Promise<boolean> {
     if (
-      !confirm(
+      !(await confirmDialog(
         "Delete this product? It will be removed from the catalog; its sales, stock and transfer history is preserved.",
-      )
+        { title: "Delete Product", confirmText: "Delete Product" },
+      ))
     )
       return false;
     try {
@@ -559,7 +561,7 @@
       products = products.filter((p) => p.id !== id);
       return true;
     } catch (e: any) {
-      alert("Failed to delete: " + e.message);
+      await alertDialog("Failed to delete: " + e.message);
       return false;
     }
   }

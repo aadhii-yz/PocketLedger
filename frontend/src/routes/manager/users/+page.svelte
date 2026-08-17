@@ -21,6 +21,7 @@
     Lock,
   } from "lucide-svelte";
   import { pb, customFetch } from "$lib/pb";
+  import { alertDialog, confirmDialog } from "$lib/confirmDialog.svelte";
   import { UserFormSchema, UserCreateFormSchema, firstError } from "$lib/schemas";
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
@@ -211,12 +212,18 @@
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Are you sure you want to delete this user?")) return;
+    if (
+      !(await confirmDialog("Are you sure you want to delete this user?", {
+        title: "Delete User",
+        confirmText: "Delete User",
+      }))
+    )
+      return;
     try {
       await pb.collection("users").delete(id);
       users = users.filter((u) => u.id !== id);
     } catch (e: any) {
-      alert("Failed to delete: " + e.message);
+      await alertDialog("Failed to delete: " + e.message);
     }
   }
 
