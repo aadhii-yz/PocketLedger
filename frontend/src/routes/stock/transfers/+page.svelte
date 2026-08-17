@@ -20,11 +20,14 @@
     Receipt,
     Search,
     ChevronDown,
+    Download,
   } from "lucide-svelte";
   import BarcodeScanner from "$lib/components/BarcodeScanner.svelte";
   import { pb, customFetch } from "$lib/pb";
   import { confirmDialog } from "$lib/confirmDialog.svelte";
   import { TransferFormSchema, type Location, type StockBatch, firstError } from "$lib/schemas";
+  import { loadPrintSettings } from "$lib/print";
+  import { jsPDF } from "jspdf";
   import { onMount } from "svelte";
 
   interface TransferItem {
@@ -184,6 +187,7 @@
       product_id: string;
       product_name: string;
       sku: string;
+      selling_price: number;
       quantity: number;
       note: string;
     }[];
@@ -193,6 +197,159 @@
   let transferDetail = $state<TransferDetail | null>(null);
   let transferDetailLoading = $state(false);
   let transferDetailError = $state("");
+  let downloadingPdf = $state(false);
+  let pdfError = $state("");
+
+  function fmtMoney(n: number): string {
+    return (Number(n) || 0).toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  function fmtQty(n: number): string {
+    return Number.isInteger(n) ? String(n) : (Number(n) || 0).toFixed(2);
+  }
+
+  // Downloads an A4 invoice PDF for the transfer. Prices are the products'
+  // current selling price (transfer items don't snapshot prices); transfers
+  // are stock movements, so the table shows price + qty without a total.
+  async function downloadTransferPdf() {
+    const d = transferDetail;
+    if (!d || downloadingPdf) return;
+    downloadingPdf = true;
+    pdfError = "";
+    try {
+      const settings = await loadPrintSettings();
+      const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
+      const margin = 15;
+      let y = 18;
+
+      // Page border; redrawn on every page added for long transfers.
+      const drawPageBorder = () => {
+        doc.setDrawColor(180);
+        doc.setLineWidth(0.4);
+        doc.rect(8, 8, pageW - 16, pageH - 16);
+        doc.setLineWidth(0.2);
+      };
+      drawPageBorder();
+
+      // Shop header
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(17);
+      doc.text(settings.shop_name || "My Garments", pageW / 2, y, { align: "center" });
+      y += 6;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      if (settings.shop_address) {
+        doc.text(settings.shop_address, pageW / 2, y, { align: "center" });
+        y += 4.5;
+      }
+      if (settings.shop_phone) {
+        doc.text(`Ph: ${settings.shop_phone}`, pageW / 2, y, { align: "center" });
+        y += 4.5;
+      }
+      if (settings.gst_number) {
+        doc.text(`GST: ${settings.gst_number}`, pageW / 2, y, { align: "center" });
+        y += 4.5;
+      }
+
+      // Title + divider
+      y += 4;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.text("STOCK TRANSFER", pageW / 2, y, { align: "center" });
+      y += 3.5;
+      doc.setDrawColor(180);
+      doc.line(margin, y, pageW - margin, y);
+      y += 7;
+
+      // Transfer details block
+      const statusLabel = d.status.charAt(0).toUpperCase() + d.status.slice(1);
+      const dateStr = new Date(d.created).toLocaleString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      const details: [string, string][] = [
+        ["Transfer No", d.transfer_number],
+        ["Date", dateStr],
+        ["From", d.from_location_name],
+        ["To", d.to_location_name],
+        ["Status", statusLabel],
+      ];
+      if (d.notes) details.push(["Notes", d.notes]);
+      if (d.batch_numbers.length > 0) details.push(["Stock Bills", d.batch_numbers.join(", ")]);
+
+      const labelW = 38;
+      doc.setFontSize(10.5);
+      for (const [k, v] of details) {
+        doc.setFont("helvetica", "bold");
+        doc.text(k, margin, y);
+        doc.setFont("helvetica", "normal");
+        const lines = doc.splitTextToSize(v || "-", pageW - margin - labelW - margin);
+        doc.text(lines, margin + labelW, y);
+        y += 5.5 * Math.max(1, lines.length);
+      }
+
+      // Items table
+      y += 5;
+      const colLeft = [margin, margin + 65, margin + 115];
+      const priceRight = pageW - margin - 22;
+      const qtyRight = pageW - margin;
+      doc.setFillColor(240, 240, 240);
+      doc.rect(margin, y - 4.5, pageW - 2 * margin, 7, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(10);
+      doc.text("Product", colLeft[0], y);
+      doc.text("SKU", colLeft[1], y);
+      doc.text("Selling Price (Rs.)", priceRight, y, { align: "right" });
+      doc.text("Qty", qtyRight, y, { align: "right" });
+      y += 7;
+
+      if (d.items.length === 0) {
+        doc.setFont("helvetica", "italic");
+        doc.setFontSize(10);
+        doc.setTextColor(120);
+        doc.text("No items (products were deleted).", margin, y + 4);
+        doc.setTextColor(0);
+      } else {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        for (const item of d.items) {
+          const nameLines = doc.splitTextToSize(item.product_name || "-", 62);
+          const lineCount = Math.max(1, nameLines.length);
+          const rowH = lineCount * 6 + 3;
+          if (y + rowH > 285) {
+            doc.addPage();
+            drawPageBorder();
+            y = 20;
+          }
+          doc.text(nameLines, colLeft[0], y, { lineHeightFactor: 1.7 });
+          doc.text(item.sku || "-", colLeft[1], y);
+          doc.text(fmtMoney(item.selling_price ?? 0), priceRight, y, { align: "right" });
+          doc.text(fmtQty(item.quantity ?? 0), qtyRight, y, { align: "right" });
+          y += rowH;
+          // Separator sits in the gap below the row's text (baseline + ~4.5mm),
+          // clear of both the descenders above and the next row's ascenders.
+          doc.setDrawColor(220);
+          doc.line(margin, y - 4.5, pageW - margin, y - 4.5);
+        }
+        doc.setDrawColor(220);
+        doc.line(margin, y - 1, pageW - margin, y - 1);
+      }
+
+      doc.save(`${d.transfer_number}.pdf`);
+    } catch (e: any) {
+      pdfError = e?.message || "Failed to generate PDF";
+    } finally {
+      downloadingPdf = false;
+    }
+  }
 
   let formItems = $state<TransferItem[]>([
     { product_id: "", productSearch: "", quantity: 1, note: "", billQty: 0 },
@@ -996,13 +1153,26 @@
                 {transferDetail?.to_location_name || ""}
               </p>
             </div>
-            <button
-              onclick={closeTransferDetail}
-              class="p-2 hover:bg-muted rounded-lg transition-colors"
-              aria-label="Close"
-            >
-              <X class="w-4 h-4" />
-            </button>
+            <div class="flex items-center gap-2">
+              {#if transferDetail}
+                <Button
+                  variant="outline"
+                  icon={Download}
+                  onclick={downloadTransferPdf}
+                  disabled={downloadingPdf}
+                  class="px-4 py-2 text-sm"
+                >
+                  {downloadingPdf ? "Preparing…" : "Download PDF"}
+                </Button>
+              {/if}
+              <button
+                onclick={closeTransferDetail}
+                class="p-2 hover:bg-muted rounded-lg transition-colors"
+                aria-label="Close"
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div class="p-5">
@@ -1056,6 +1226,14 @@
                   </span>
                 {/if}
               </div>
+
+              {#if pdfError}
+                <div
+                  class="mb-4 flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg text-destructive text-sm"
+                >
+                  <AlertCircle class="w-4 h-4 shrink-0" />{pdfError}
+                </div>
+              {/if}
 
               {#snippet transferItemCell(row: any, column: any)}
                 {#if column.header === "Qty"}

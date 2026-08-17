@@ -151,22 +151,31 @@ func GetTransfer(app core.App) func(*core.RequestEvent) error {
 			return e.JSON(http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		}
 
-		productMap := make(map[string]string)
+		type productInfo struct {
+			sku   string
+			price float64
+		}
+		productMap := make(map[string]productInfo)
 		if prods, err := app.FindRecordsByFilter("products", "id != ''", "", 0, 0); err == nil {
 			for _, p := range prods {
-				productMap[p.Id] = p.GetString("sku")
+				productMap[p.Id] = productInfo{
+					sku:   p.GetString("sku"),
+					price: p.GetFloat("selling_price"),
+				}
 			}
 		}
 
 		itemResult := make([]map[string]any, 0, len(items))
 		for _, it := range items {
 			pid := it.GetString("product")
+			info := productMap[pid]
 			itemResult = append(itemResult, map[string]any{
-				"product_id":   pid,
-				"product_name": it.GetString("product_name"),
-				"sku":          productMap[pid],
-				"quantity":     it.GetFloat("quantity"),
-				"note":         it.GetString("note"),
+				"product_id":    pid,
+				"product_name":  it.GetString("product_name"),
+				"sku":           info.sku,
+				"selling_price": info.price,
+				"quantity":      it.GetFloat("quantity"),
+				"note":          it.GetString("note"),
 			})
 		}
 
