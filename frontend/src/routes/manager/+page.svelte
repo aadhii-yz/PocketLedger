@@ -73,12 +73,20 @@
   async function fetchDashboardData() {
     const shopParam = selectedShopId ? `?shop_id=${selectedShopId}` : "";
     const stockFilter = selectedShopId ? `location = "${selectedShopId}"` : "";
+    // The chart only needs the last 7 local days; bound the fetch to that
+    // window (local midnight 6 days ago, expressed in UTC) instead of capping
+    // at 200 bills, which silently undercounted busier weeks.
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 6);
+    cutoff.setHours(0, 0, 0, 0);
+    const createdFrom = `created >= '${cutoff.toISOString().replace("T", " ")}'`;
+    const billCond = selectedShopId
+      ? `payment_status = 'paid' && shop = "${selectedShopId}" && ${createdFrom}`
+      : `payment_status = 'paid' && ${createdFrom}`;
     const [dashStats, billFilter, stockRecords] = await Promise.all([
       customFetch(`/stats/dashboard${shopParam}`),
-      pb.collection("bills").getList(1, 200, {
-        filter: selectedShopId
-          ? `payment_status = 'paid' && shop = "${selectedShopId}"`
-          : `payment_status = 'paid'`,
+      pb.collection("bills").getFullList({
+        filter: billCond,
         sort: "-created",
       }),
       pb.collection("stock").getFullList({
@@ -100,7 +108,7 @@
       });
       dayMap[key] = 0;
     }
-    for (const bill of billFilter.items as any[]) {
+    for (const bill of billFilter as any[]) {
       const key = new Date(bill.created).toLocaleDateString("en-GB", {
         day: "2-digit",
         month: "short",
@@ -114,7 +122,12 @@
 
     lowStock = (stockRecords as any[])
       .filter(
-        (s) => s.low_stock_threshold > 0 && s.quantity <= s.low_stock_threshold,
+        (s) =>
+          s.low_stock_threshold > 0 &&
+          s.quantity <= s.low_stock_threshold &&
+          // Match the server's /stock/alerts query: soft-deleted products are
+          // hidden, so their stock rows cannot be acted on and must not count.
+          s.expand?.product?.is_active === true,
       )
       .map((s) => ({
         id: s.product,

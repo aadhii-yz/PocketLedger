@@ -21,23 +21,19 @@
     Title,
     Tooltip,
     Legend,
-    LineElement,
     LinearScale,
-    PointElement,
     CategoryScale,
     BarElement,
     ArcElement,
   } from "chart.js";
-  import { Line, Bar, Pie } from "svelte-chartjs";
+  import { Bar, Pie } from "svelte-chartjs";
   import { Store, Printer } from "lucide-svelte";
 
   Chart.register(
     Title,
     Tooltip,
     Legend,
-    LineElement,
     LinearScale,
-    PointElement,
     CategoryScale,
     BarElement,
     ArcElement,
@@ -85,44 +81,70 @@
     loadData();
   });
 
-  // Derived aggregations
+  // Derived aggregations — group paid bills into daily/weekly/monthly buckets.
+  // Buckets carry a sortable key, then are ordered chronologically and trimmed
+  // to the 20 most recent, so the trend chart and summary cards always describe
+  // the same newest window (bills arrive sorted newest-first; insertion order
+  // alone would leave the chart backwards and slice(-20) would keep the oldest).
   let currentData = $derived.by(() => {
-    const map: Record<string, number> = {};
+    const rows = new Map<
+      string,
+      { key: string; label: string; sales: number; count: number }
+    >();
+    const dailyLabel = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit",
+      month: "short",
+    });
+    const monthlyLabel = new Intl.DateTimeFormat("en-GB", {
+      month: "short",
+      year: "2-digit",
+    });
     for (const bill of bills) {
-      let key = "";
       const date = new Date(bill.created);
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+
+      let key: string;
+      let label: string;
       if (timeframe === "daily") {
-        key = date.toLocaleDateString("en-GB", {
-          day: "2-digit",
-          month: "short",
-        });
+        key = `${y}-${m}-${d}`;
+        label = dailyLabel.format(date);
       } else if (timeframe === "weekly") {
-        // ISO 8601 week number.
-        const d = new Date(date);
-        d.setHours(0, 0, 0, 0);
-        d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7));
-        const jan4 = new Date(d.getFullYear(), 0, 4);
-        const week = Math.ceil(
-          ((d.getTime() - jan4.getTime()) / 86400000 + jan4.getDay() + 1) / 7,
+        // Monday of the bill's ISO week — a sortable, gap-free bucket key.
+        const monday = new Date(
+          y,
+          date.getMonth(),
+          date.getDate() - ((date.getDay() + 6) % 7),
         );
-        const year = d.getFullYear();
-        key = `${year} W${String(week).padStart(2, "0")}`;
+        key = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
+        // ISO 8601 week number (year/week of the week's Thursday).
+        const thursday = new Date(date);
+        thursday.setHours(0, 0, 0, 0);
+        thursday.setDate(thursday.getDate() + 3 - ((thursday.getDay() + 6) % 7));
+        const jan4 = new Date(thursday.getFullYear(), 0, 4);
+        const week = Math.ceil(
+          ((thursday.getTime() - jan4.getTime()) / 86400000 +
+            jan4.getDay() +
+            1) /
+            7,
+        );
+        label = `${thursday.getFullYear()} W${String(week).padStart(2, "0")}`;
       } else {
-        key = date.toLocaleDateString("en-GB", {
-          month: "short",
-          year: "2-digit",
-        });
+        key = `${y}-${m}`;
+        label = monthlyLabel.format(date);
       }
-      map[key] = (map[key] || 0) + (bill.grand_total || 0);
+
+      let row = rows.get(key);
+      if (!row) {
+        row = { key, label, sales: 0, count: 0 };
+        rows.set(key, row);
+      }
+      row.sales += bill.grand_total || 0;
+      row.count += 1;
     }
-    const labelKey =
-      timeframe === "daily"
-        ? "date"
-        : timeframe === "weekly"
-          ? "week"
-          : "month";
-    return Object.entries(map)
-      .map(([label, sales]) => ({ [labelKey]: label, label, sales }))
+    return [...rows.values()]
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
       .slice(-20);
   });
 
@@ -143,7 +165,9 @@
   });
 
   let totalSales = $derived(currentData.reduce((sum, d) => sum + d.sales, 0));
-  let totalTransactions = $derived(bills.length);
+  let totalTransactions = $derived(
+    currentData.reduce((sum, d) => sum + d.count, 0),
+  );
   let avgTransaction = $derived(
     totalTransactions ? Math.round(totalSales / totalTransactions) : 0,
   );
@@ -155,11 +179,8 @@
       {
         label: "Sales",
         data: currentData.map((d) => d.sales),
-        borderColor: "#8b2635",
-        backgroundColor: "rgba(139, 38, 53, 0.1)",
-        borderWidth: 3,
-        tension: 0.3,
-        pointRadius: 4,
+        backgroundColor: "#8b2635",
+        borderRadius: 4,
       },
     ],
   });
@@ -255,7 +276,7 @@
           </p>
         {:else}
           <div style="position: relative; height: 300px; width: 100%;">
-            <Line
+            <Bar
               data={trendChartData}
               options={{ responsive: true, maintainAspectRatio: false }}
             />
