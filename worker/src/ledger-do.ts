@@ -1,6 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import initSql from "../migrations/0001_init.sql";
 import type { Env } from "./env";
+import type { CurrentUser } from "./domain/util";
+import { DomainError, one, newId, now } from "./domain/util";
+import { runOperation, TRANSACTIONAL_OPERATIONS } from "./domain/dispatch";
+import { hashPassword } from "./auth";
 
 interface Migration {
   name: string;
@@ -92,6 +96,25 @@ export interface TableSchema {
   name: string;
   columns: ColumnSchema[];
   indexes: string[];
+}
+
+export type RpcResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: number; message: string };
+
+export interface UserAuthRecord extends CurrentUser {
+  password: string;
+  verified: number;
+  created: string;
+  updated: string;
+}
+
+export interface SeedAccount {
+  email: string;
+  password: string;
+  name: string;
+  role: string;
+  assigned_shop?: string;
 }
 
 export interface TargetStats {
@@ -360,6 +383,163 @@ export class LedgerDO extends DurableObject<Env> {
       return bytes.buffer;
     }
     return normalizeCell(value);
+  }
+
+  async custom(operation: string, payload: Record<string, unknown>, user: CurrentUser): Promise<RpcResult> {
+    try {
+      const execute = () => runOperation(this.ctx.storage.sql, operation, payload, user);
+      const data = TRANSACTIONAL_OPERATIONS[operation]
+        ? this.ctx.storage.transactionSync(execute)
+        : execute();
+      return { ok: true, data };
+    } catch (err) {
+      if (err instanceof DomainError) {
+        return { ok: false, status: err.status, message: err.message };
+      }
+      return {
+        ok: false,
+        status: 500,
+        message: err instanceof Error ? err.message : "internal error",
+      };
+    }
+  }
+
+  getUser(id: string): CurrentUser | null {
+    const row = one<{
+      id: string;
+      email: string;
+      name: string;
+      role: string;
+      assigned_shop: string;
+    }>(
+      this.ctx.storage.sql,
+      "SELECT id, email, name, role, assigned_shop FROM users WHERE id = ?",
+      id,
+    );
+    return row ? { ...row, assigned_shop: row.assigned_shop ?? "" } : null;
+  }
+
+  findUserByEmail(email: string): UserAuthRecord | null {
+    const row = one<{
+      id: string;
+      email: string;
+      password: string;
+      name: string;
+      role: string;
+      assigned_shop: string;
+      verified: number;
+      created: string;
+      updated: string;
+    }>(this.ctx.storage.sql, "SELECT * FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1", email);
+    if (!row) return null;
+    return {
+      id: row.id,
+      email: row.email,
+      password: row.password,
+      name: row.name,
+      role: row.role,
+      assigned_shop: row.assigned_shop ?? "",
+      verified: Number(row.verified),
+      created: row.created,
+      updated: row.updated,
+    };
+  }
+
+  async seedUsers(accounts: SeedAccount[]): Promise<{ ok: true; users: string[] }> {
+    const ids: string[] = [];
+    for (const account of accounts) {
+      const existing = one<{ id: string }>(
+        this.ctx.storage.sql,
+        "SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1",
+        account.email,
+      );
+      const password = await hashPassword(account.password);
+      if (existing) {
+        this.ctx.storage.sql.exec(
+          `UPDATE users SET email = ?, password = ?, name = ?, role = ?, assigned_shop = ?,
+             verified = 1, updated = ? WHERE id = ?`,
+          account.email,
+          password,
+          account.name,
+          account.role,
+          account.assigned_shop ?? "",
+          now(),
+          existing.id,
+        );
+        ids.push(existing.id);
+      } else {
+        const id = newId();
+        this.ctx.storage.sql.exec(
+          `INSERT INTO users (id, email, password, tokenKey, name, role, assigned_shop, verified, created, updated)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+          id,
+          account.email,
+          password,
+          newId(),
+          account.name,
+          account.role,
+          account.assigned_shop ?? "",
+          now(),
+          now(),
+        );
+        ids.push(id);
+      }
+    }
+    return { ok: true, users: ids };
+  }
+
+  adminStock(productId: string, locationId: string): unknown {
+    return one(
+      this.ctx.storage.sql,
+      "SELECT id, product, location, quantity, low_stock_threshold FROM stock WHERE product = ? AND location = ?",
+      productId,
+      locationId,
+    ) ?? null;
+  }
+
+  adminTransferItems(transferId: string): unknown {
+    return this.ctx.storage.sql
+      .exec("SELECT * FROM stock_transfer_items WHERE transfer = ?", transferId)
+      .toArray();
+  }
+
+  adminCreateProduct(name: string, sku: string): unknown {
+    const id = newId();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO products (id, name, sku, barcode, category, unit, cost_price, selling_price,
+         tax_rate, details, image, is_active)
+       VALUES (?, ?, ?, '', '', '', 1, 2, 0, NULL, '', 1)`,
+      id,
+      name,
+      sku,
+    );
+    return one(
+      this.ctx.storage.sql,
+      "SELECT id, name, sku, barcode, category, selling_price, cost_price, is_active FROM products WHERE id = ?",
+      id,
+    );
+  }
+
+  adminProducts(): unknown {
+    return this.ctx.storage.sql
+      .exec(
+        "SELECT id, name, sku, barcode, category, selling_price, cost_price, is_active FROM products ORDER BY name",
+      )
+      .toArray();
+  }
+
+  adminBill(id: string): unknown {
+    const bill = one(this.ctx.storage.sql, "SELECT * FROM bills WHERE id = ?", id);
+    if (!bill) return null;
+    const items = this.ctx.storage.sql
+      .exec("SELECT * FROM bill_items WHERE bill = ? ORDER BY product_name", id)
+      .toArray();
+    return { bill, items };
+  }
+
+  adminDeleteTransferItem(id: string): { ok: true } {
+    this.ctx.storage.sql.exec("DELETE FROM stock_transfer_items WHERE id = ?", id);
+    return { ok: true };
   }
 
   targetStats(): TargetStats {

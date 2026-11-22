@@ -14,7 +14,9 @@
     "import:snapshot": "node scripts/import-snapshot.mjs",
     "reconcile": "node scripts/import-snapshot.mjs --reconcile-only",
     "deploy:staging": "wrangler deploy --env staging",
-    "verify:schema": "node scripts/verify-schema.mjs"
+    "verify:schema": "node scripts/verify-schema.mjs",
+    "seed:users": "node scripts/seed-users.mjs",
+    "test:phase2": "vitest run --config vitest.phase2.config.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261121.1",

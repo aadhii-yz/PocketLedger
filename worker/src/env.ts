@@ -4,4 +4,5 @@ export interface Env {
   LEDGER: DurableObjectNamespace<LedgerDO>;
   ASSETS: Fetcher;
   IMPORT_TOKEN: string;
+  JWT_SECRET: string;
 }

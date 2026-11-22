@@ -68,3 +68,27 @@ secret set via `wrangler secret put IMPORT_TOKEN --env staging`.
 
 Admin routes are protected by `IMPORT_TOKEN`; `.dev.vars` is git-ignored and
 created from `.dev.vars.example` by `start-local.sh`.
+
+## Phase 2: custom routes
+
+All 30 `/api/custom/*` routes are ported into `src/domain/*` and dispatched
+through `LedgerDO.custom()` inside `ctx.storage.transactionSync` for writes.
+`src/index.ts` mirrors the Go route table and role sets (`requireAuth` +
+`requireRole`); `Authorization` accepts the raw token the frontend sends and
+`Bearer <token>`.
+
+Minimal auth is already live so the gate can authenticate: PBKDF2-SHA256
+100,000 iterations, 5-day HS256 JWT with the PocketBase payload shape.
+`JWT_SECRET` must be set locally (`.dev.vars`) and as a Worker secret.
+
+```bash
+# local Worker must be running; database imported
+WORKER_URL=http://127.0.0.1:8787 IMPORT_TOKEN=local-import-token \
+  node scripts/seed-users.mjs
+npm run test:phase2
+```
+
+`test:phase2` covers every custom route, role denials, billing/return/delete
+rollbacks, transfers, stats net of refunds, barcode PNGs and the last-unit
+concurrency case. Test-only admin fixtures (`/api/admin/products`, `/bills/:id`,
+`/stock`, `/transfers/:id/items`) are protected by `IMPORT_TOKEN`.

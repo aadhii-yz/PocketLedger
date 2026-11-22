@@ -1,18 +1,51 @@
-import { Hono } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { signToken, verifyPassword, verifyToken } from "./auth";
 import type { Env } from "./env";
-import { LedgerDO, type BeginImportInput } from "./ledger-do";
+import { LedgerDO, type BeginImportInput, type RpcResult, type SeedAccount } from "./ledger-do";
+import type { CurrentUser } from "./domain/util";
 
-const app = new Hono<{ Bindings: Env }>();
+type AppEnv = { Bindings: Env; Variables: { user: CurrentUser } };
 
+const app = new Hono<AppEnv>();
 const DO_NAME = "main";
 
 function ledger(env: Env) {
   return env.LEDGER.getByName(DO_NAME);
 }
 
+const ADMIN_USER: CurrentUser = {
+  id: "",
+  role: "admin",
+  assigned_shop: "",
+  email: "",
+  name: "",
+};
+
+async function jsonBody(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
+  try {
+    const value: unknown = await c.req.json();
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function response(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 app.get("/api/health", (c) =>
   c.json({ ok: true, service: "pocketledger-worker", storage: "durable-object" }),
 );
+
+// ---------------------------------------------------------------------------
+// Admin/import surface
+// ---------------------------------------------------------------------------
 
 app.use("/api/admin/*", async (c, next) => {
   const header = c.req.header("authorization") ?? "";
@@ -28,20 +61,49 @@ app.get("/api/admin/health", async (c) => {
   return c.json({ ok: true, durable_object: DO_NAME, ...status });
 });
 
-app.get("/api/admin/schema", async (c) => {
-  return c.json(await ledger(c.env).schemaInfo());
+app.get("/api/admin/schema", async (c) => c.json(await ledger(c.env).schemaInfo()));
+app.get("/api/admin/stats", async (c) => c.json(await ledger(c.env).targetStats()));
+app.get("/api/admin/stock", async (c) =>
+  c.json(
+    await ledger(c.env).adminStock(
+      c.req.query("product") ?? "",
+      c.req.query("location") ?? "",
+    ),
+  ),
+);
+
+app.get("/api/admin/transfers/:id/items", async (c) =>
+  c.json(await ledger(c.env).adminTransferItems(c.req.param("id"))),
+);
+
+app.get("/api/admin/products", async (c) => c.json(await ledger(c.env).adminProducts()));
+
+app.post("/api/admin/products", async (c) => {
+  const body = await jsonBody(c);
+  if (!body || typeof body.name !== "string" || typeof body.sku !== "string") {
+    return c.json({ message: "name and sku are required" }, 400);
+  }
+  return c.json(await ledger(c.env).adminCreateProduct(body.name, body.sku), 201);
 });
 
-app.get("/api/admin/stats", async (c) => {
-  return c.json(await ledger(c.env).targetStats());
+app.get("/api/admin/bills/:id", async (c) => c.json(await ledger(c.env).adminBill(c.req.param("id"))));
+
+app.delete("/api/admin/transfer-items/:id", async (c) =>
+  c.json(await ledger(c.env).adminDeleteTransferItem(c.req.param("id"))),
+);
+
+app.get("/api/admin/locations", async (c) => {
+  const result = (await ledger(c.env).custom("locations.list", {}, ADMIN_USER)) as RpcResult;
+  if (!result.ok) return response({ message: result.message }, result.status);
+  return c.json(result.data);
 });
 
 app.post("/api/admin/import/begin", async (c) => {
-  let input: BeginImportInput = {};
   const raw = await c.req.text();
+  let input: BeginImportInput = {};
   if (raw.trim()) {
     try {
-      const parsed = JSON.parse(raw) as unknown;
+      const parsed: unknown = JSON.parse(raw);
       if (parsed && typeof parsed === "object") input = parsed as BeginImportInput;
     } catch {
       return c.json({ message: "invalid JSON body" }, 400);
@@ -76,22 +138,269 @@ app.post("/api/admin/import/commit", async (c) => {
   return c.json(result, status);
 });
 
-app.post("/api/admin/import/abort", async (c) => {
-  return c.json(await ledger(c.env).abortImport());
-});
+app.post("/api/admin/import/abort", async (c) => c.json(await ledger(c.env).abortImport()));
 
-app.get("/api/admin/import/status", async (c) => {
-  return c.json({
+app.get("/api/admin/import/status", async (c) =>
+  c.json({
     tables: await ledger(c.env).tableCounts(),
     migrations: await ledger(c.env).migrationStatus(),
+  }),
+);
+
+app.post("/api/admin/seed-users", async (c) => {
+  const body = await jsonBody(c);
+  if (!body || !Array.isArray(body.accounts)) {
+    return c.json({ message: "accounts array is required" }, 400);
+  }
+  const accounts: SeedAccount[] = [];
+  for (const raw of body.accounts) {
+    const account = (raw ?? {}) as Record<string, unknown>;
+    const email = typeof account.email === "string" ? account.email : "";
+    const password = typeof account.password === "string" ? account.password : "";
+    const name = typeof account.name === "string" ? account.name : "";
+    const role = typeof account.role === "string" ? account.role : "";
+    const assignedShop = typeof account.assigned_shop === "string" ? account.assigned_shop : "";
+    if (!email || !password || !name || !["admin", "manager", "pos", "stock_entry"].includes(role)) {
+      return c.json({ message: "each account needs email, password, name and a valid role" }, 400);
+    }
+    accounts.push({ email, password, name, role, assigned_shop: assignedShop });
+  }
+  return c.json(await ledger(c.env).seedUsers(accounts));
+});
+
+// ---------------------------------------------------------------------------
+// Auth (WP-3.1 brought forward so the custom-route gate can authenticate)
+// ---------------------------------------------------------------------------
+
+app.post("/api/collections/users/auth-with-password", async (c) => {
+  const body = await jsonBody(c);
+  const identity = body && typeof body.identity === "string" ? body.identity : "";
+  const password = body && typeof body.password === "string" ? body.password : "";
+  if (!identity || !password) {
+    return c.json({ status: 400, message: "Failed to authenticate.", data: {} }, 400);
+  }
+  const user = await ledger(c.env).findUserByEmail(identity);
+  if (!user || !(await verifyPassword(password, user.password))) {
+    return c.json({ status: 400, message: "Failed to authenticate.", data: {} }, 400);
+  }
+  if (!c.env.JWT_SECRET) return c.json({ message: "JWT_SECRET is not configured" }, 500);
+  const token = await signToken(user.id, c.env.JWT_SECRET);
+  return c.json({
+    token,
+    record: {
+      id: user.id,
+      collectionId: "_pb_users_auth_",
+      collectionName: "users",
+      email: user.email,
+      emailVisibility: false,
+      avatar: "",
+      name: user.name,
+      role: user.role,
+      assigned_shop: user.assigned_shop,
+      verified: user.verified === 1,
+      created: user.created,
+      updated: user.updated,
+    },
   });
 });
 
+const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const header = c.req.header("authorization") ?? "";
+  const token = header.replace(/^Bearer\s+/i, "");
+  if (!token || !c.env.JWT_SECRET) {
+    return c.json({ message: "The request requires valid record authorization token." }, 401);
+  }
+  const payload = await verifyToken(token, c.env.JWT_SECRET);
+  if (!payload) {
+    return c.json({ message: "The request requires valid record authorization token." }, 401);
+  }
+  const user = await ledger(c.env).getUser(payload.id);
+  if (!user) {
+    return c.json({ message: "The request requires valid record authorization token." }, 401);
+  }
+  c.set("user", user);
+  await next();
+};
+
+function requireRole(...roles: string[]): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (!roles.includes(c.get("user").role)) {
+      return c.json({ message: "insufficient role" }, 403);
+    }
+    await next();
+  };
+}
+
+async function customRoute(
+  c: Context<AppEnv>,
+  operation: string,
+  payload: Record<string, unknown>,
+  successStatus = 200,
+): Promise<Response> {
+  // RPC stubs are typed with a Disposable intersection; narrow on the plain union.
+  const result = (await ledger(c.env).custom(operation, payload, c.get("user"))) as RpcResult;
+  if (!result.ok) return response({ message: result.message }, result.status);
+  return response(result.data, successStatus);
+}
+
+app.use("/api/custom/*", requireAuth);
+
+app.get("/api/custom/barcode/:productId", async (c) => {
+  const result = (await ledger(c.env).custom(
+    "barcode.get",
+    { id: c.req.param("productId") },
+    c.get("user"),
+  )) as RpcResult;
+  if (!result.ok) return response({ message: result.message }, result.status);
+  const data = result.data as { png: ArrayBuffer };
+  return new Response(data.png, { headers: { "content-type": "image/png" } });
+});
+
+app.post("/api/custom/barcode/generate", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "barcode.generate", body);
+});
+
+app.post("/api/custom/bills/create", requireRole("admin", "manager", "pos"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "bills.create", body, 201);
+});
+
+app.post("/api/custom/bills/delete/:id", requireRole("admin", "manager"), async (c) =>
+  customRoute(c, "bills.delete", { id: c.req.param("id") }),
+);
+
+app.post("/api/custom/bills/return", requireRole("admin", "manager", "pos"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "bills.return", body, 201);
+});
+
+app.get("/api/custom/locations", requireRole("admin", "manager", "pos", "stock_entry"), async (c) =>
+  customRoute(c, "locations.list", { type: c.req.query("type") ?? "" }),
+);
+
+app.post("/api/custom/locations", requireRole("admin", "manager"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "locations.create", body, 201);
+});
+
+app.patch("/api/custom/locations/:id", requireRole("admin", "manager"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "locations.update", { ...body, id: c.req.param("id") });
+});
+
+app.post("/api/custom/stock/adjust", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "stock.adjust", body);
+});
+
+app.get("/api/custom/stock/alerts", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "stock.alerts", { location_id: c.req.query("location_id") ?? "" }),
+);
+
+app.post("/api/custom/stock/threshold", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "stock.threshold", body);
+});
+
+app.get("/api/custom/stock/movements", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "stock.movements", { product_id: c.req.query("product_id") ?? "" }),
+);
+
+app.post("/api/custom/stock/batches/create", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "batches.create", body, 201);
+});
+
+app.get("/api/custom/stock/batches", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "batches.list", {
+    vendor_id: c.req.query("vendor_id") ?? "",
+    location_id: c.req.query("location_id") ?? "",
+  }),
+);
+
+app.get("/api/custom/stock/batches/next-number", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "batches.next", {}),
+);
+
+app.get("/api/custom/stock/batches/:id", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "batches.detail", { id: c.req.param("id") }),
+);
+
+app.get("/api/custom/vendors", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "vendors.list", {}),
+);
+
+app.post("/api/custom/vendors", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "vendors.create", body, 201);
+});
+
+app.patch("/api/custom/vendors/:id", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "vendors.update", { ...body, id: c.req.param("id") });
+});
+
+app.delete("/api/custom/vendors/:id", requireRole("admin"), async (c) =>
+  customRoute(c, "vendors.delete", { id: c.req.param("id") }),
+);
+
+app.get("/api/custom/transfers", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "transfers.list", {
+    status: c.req.query("status") ?? "",
+    from_location: c.req.query("from_location") ?? "",
+    to_location: c.req.query("to_location") ?? "",
+  }),
+);
+
+app.get("/api/custom/transfers/:id", requireRole("admin", "manager", "stock_entry"), async (c) =>
+  customRoute(c, "transfers.get", { id: c.req.param("id") }),
+);
+
+app.post("/api/custom/transfers/create", requireRole("admin", "manager", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "transfers.create", body, 201);
+});
+
+for (const [action, operation] of [
+  ["complete", "transfers.complete"],
+  ["cancel", "transfers.cancel"],
+  ["delete", "transfers.delete"],
+] as const) {
+  app.post(`/api/custom/transfers/:id/${action}`, requireRole("admin", "manager", "stock_entry"), async (c) =>
+    customRoute(c, operation, { id: c.req.param("id") }),
+  );
+}
+
+app.get("/api/custom/stats/dashboard", requireRole("admin", "manager", "pos", "stock_entry"), async (c) =>
+  customRoute(c, "stats.dashboard", { shop_id: c.req.query("shop_id") ?? "" }),
+);
+
+app.get("/api/custom/users", requireRole("admin", "manager"), async (c) =>
+  customRoute(c, "users.list", {}),
+);
+
+app.post("/api/custom/logs", requireRole("admin", "manager", "pos", "stock_entry"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body) return response({ message: "invalid request body" }, 400);
+  return customRoute(c, "logs.create", body, 201);
+});
+
+app.get("/api/custom/logs", requireRole("admin"), async (c) => customRoute(c, "logs.list", {}));
+
 app.all("/api/*", (c) => c.json({ message: "not found" }, 404));
 
-// Static assets and the SPA fallback are configured in wrangler.jsonc with
-// run_worker_first only for /api/*. This branch keeps `wrangler dev` useful if
-// the Worker is invoked for a non-API path anyway.
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 app.onError((err, c) => {

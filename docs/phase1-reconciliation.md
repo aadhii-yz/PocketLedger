@@ -6,7 +6,7 @@ Target: `https://pocketledger-staging.adithyaselvam1102.workers.dev`
 | metric | source | target | status |
 | --- | --- | --- | --- |
 | locations | 2 | 2 | ok |
-| users | 4 | 0 | recreated |
+| users | 4 | 5 | recreated |
 | categories | 22 | 22 | ok |
 | products | 266 | 266 | ok |
 | vendors | 2 | 2 | ok |
