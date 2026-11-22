@@ -7,6 +7,7 @@
   "observability": {
     "enabled": true
   },
+  "vars": { "BACKUP_PREFIX": "production" },
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": false }],
   "assets": {
     "directory": "../frontend/build",
@@ -17,6 +18,8 @@
   "durable_objects": {
     "bindings": [{ "name": "LEDGER", "class_name": "LedgerDO" }]
   },
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "pocketledger-backups" }],
+  "triggers": { "crons": ["0 20 * * *"] },
   "exports": {
     "LedgerDO": {
       "type": "durable-object",
@@ -26,6 +29,7 @@
   "env": {
     "staging": {
       "name": "pocketledger-staging",
+      "vars": { "BACKUP_PREFIX": "staging" },
       "assets": {
         "directory": "../frontend/build",
         "binding": "ASSETS",
@@ -35,6 +39,8 @@
       "durable_objects": {
         "bindings": [{ "name": "LEDGER", "class_name": "LedgerDO" }]
       },
+      "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "pocketledger-backups" }],
+      "triggers": { "crons": ["0 20 * * *"] },
       "exports": {
         "LedgerDO": {
           "type": "durable-object",

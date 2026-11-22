@@ -641,6 +641,61 @@ export class LedgerDO extends DurableObject<Env> {
     return { ok: true };
   }
 
+  async runMaintenance(): Promise<{
+    pruned_logs: number;
+    export_key: string | null;
+    export_bytes: number;
+    tables: Record<string, number>;
+  }> {
+    const sql = this.ctx.storage.sql;
+    const pruned = this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM system_logs WHERE created < datetime('now', '-90 days')");
+      const row = sql.exec<{ c: number }>("SELECT changes() AS c").one();
+      return Number(row.c);
+    });
+
+    const tables: Record<string, number> = {};
+    const lines: string[] = [
+      JSON.stringify({
+        format: "pocketledger-ndjson-v1",
+        created: now(),
+        tables: PUBLIC_TABLES,
+      }),
+    ];
+    for (const table of PUBLIC_TABLES) {
+      const rows = sql.exec<Record<string, SqlStorageValue>>(`SELECT * FROM "${table}"`).toArray();
+      tables[table] = rows.length;
+      for (const row of rows) {
+        const encoded: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(row)) {
+          if (value instanceof ArrayBuffer) {
+            const bytes = new Uint8Array(value);
+            let raw = "";
+            for (const byte of bytes) raw += String.fromCharCode(byte);
+            encoded[key] = { $base64: btoa(raw) };
+          } else {
+            encoded[key] = value;
+          }
+        }
+        lines.push(JSON.stringify({ table, row: encoded }));
+      }
+    }
+    lines.push(JSON.stringify({ format: "pocketledger-ndjson-end", tables }));
+    const body = `${lines.join("\n")}\n`;
+    const bytes = new TextEncoder().encode(body);
+
+    let exportKey: string | null = null;
+    if (this.env.BACKUPS) {
+      const prefix = this.env.BACKUP_PREFIX ?? "local";
+      exportKey = `backups/${prefix}/${new Date().toISOString().slice(0, 10)}.ndjson`;
+      await this.env.BACKUPS.put(exportKey, bytes, {
+        httpMetadata: { contentType: "application/x-ndjson" },
+        customMetadata: { format: "pocketledger-ndjson-v1" },
+      });
+    }
+    return { pruned_logs: pruned, export_key: exportKey, export_bytes: bytes.byteLength, tables };
+  }
+
   targetStats(): TargetStats {
     const sql = this.ctx.storage.sql;
     const tables: Record<string, number> = {};

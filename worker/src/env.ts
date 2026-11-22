@@ -5,4 +5,6 @@ export interface Env {
   ASSETS: Fetcher;
   IMPORT_TOKEN: string;
   JWT_SECRET: string;
+  BACKUPS?: R2Bucket;
+  BACKUP_PREFIX?: string;
 }

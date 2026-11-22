@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "import:snapshot": "node scripts/import-snapshot.mjs",
     "reconcile": "node scripts/import-snapshot.mjs --reconcile-only",
+    "deploy": "wrangler deploy",
     "deploy:staging": "wrangler deploy --env staging",
     "verify:schema": "node scripts/verify-schema.mjs",
     "seed:users": "node scripts/seed-users.mjs",

@@ -119,3 +119,32 @@ PB_URL=http://127.0.0.1:8787 npm run test:contract
 
 `scripts/seed-users.mjs` also creates the fixture's `Test Shop Two` and assigns
 `pos2` to it, so the contract suite can run unchanged against the Worker.
+
+## Phase 4: hosting, barcode, backups
+
+- Static assets are served from `frontend/build` with SPA fallback
+  (`not_found_handling: "single-page-application"`) and `/api/*` routed to the
+  Worker first. Build with `VITE_PB_URL=/` for same-origin.
+- Barcode output remains the server-side pure-TS Code128 PNG at
+  `GET /api/custom/barcode/:id` (300×80, `image/png`); the client-side PNG
+  fallback is not needed.
+- A `scheduled()` handler runs daily at 20:00 UTC:
+  - deletes `system_logs` older than 90 days
+  - writes `backups/{production|staging}/YYYY-MM-DD.ndjson` to the `BACKUPS` R2 bucket
+  - the export includes every table; file blobs are tagged as `$base64`
+- `POST /api/admin/maintenance` (IMPORT_TOKEN) runs the same job for testing.
+- `JWT_SECRET` and `IMPORT_TOKEN` are Worker secrets; `observability.enabled`
+  turns on Workers Logs.
+- `.github/workflows/deploy-worker.yml` builds/checks the frontend, typechecks
+  the Worker and deploys either staging or production using
+  `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`.
+
+```bash
+npm run deploy:staging
+# production after cutover
+npm run deploy
+```
+
+The nightly export is a JSONL copy, not a PocketBase restore archive. Restore
+with `scripts/import-snapshot.mjs` only after converting it back to the SQLite
+shape, or keep the SQLite PITR window as the primary recovery path.

@@ -148,6 +148,11 @@ app.get("/api/admin/import/status", async (c) =>
   }),
 );
 
+app.post("/api/admin/maintenance", async (c) => {
+  const result = await ledger(c.env).runMaintenance();
+  return c.json(result);
+});
+
 app.post("/api/admin/seed-users", async (c) => {
   const body = await jsonBody(c);
   if (!body || !Array.isArray(body.accounts)) {
@@ -542,4 +547,10 @@ app.onError((err, c) => {
 });
 
 export { LedgerDO };
-export default app;
+
+export default {
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) => app.fetch(request, env, ctx),
+  scheduled: async (_controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    ctx.waitUntil(ledger(env).runMaintenance());
+  },
+};
