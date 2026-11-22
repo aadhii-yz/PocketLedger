@@ -1,4 +1,10 @@
 temp/
 .env
+.dev.vars
+pb_data/
+snapshots/
+*.db
+*.db-shm
+*.db-wal
 printer_ui/
 serve-lan.sh
