@@ -41,3 +41,30 @@ npm run test:contract:update
 
 Gate 0: suite green against the Go backend on a fresh snapshot (117 tests,
 11 files).
+
+## Phase 1: Worker, schema, import
+
+`src/index.ts` is a Hono Worker; `src/ledger-do.ts` is the single SQLite-backed
+`LedgerDO` named `main`. The schema lives in `migrations/0001_init.sql` and is
+applied on DO start under `blockConcurrencyWhile`, recorded in `_migrations`.
+
+```bash
+# terminal 1: local Worker + Durable Object SQLite under temp/phase1/wrangler
+cd worker && npm run dev
+
+# terminal 2: import temp/testDB and print the reconciliation table
+cd worker
+npm run import:snapshot
+npm run verify:schema
+npm run reconcile
+```
+
+`import:snapshot` chunks rows over the admin routes and commits them in one
+`transactionSync`; it refuses a non-empty DO. Re-running requires
+`scripts/reset-local.sh` (then restart `npm run dev`). Users are deliberately
+not imported — they are re-created with fresh password hashes (WP-3.7).
+Staging uses the same flow with `WORKER_URL=https://… IMPORT_TOKEN=…` and a
+secret set via `wrangler secret put IMPORT_TOKEN --env staging`.
+
+Admin routes are protected by `IMPORT_TOKEN`; `.dev.vars` is git-ignored and
+created from `.dev.vars.example` by `start-local.sh`.

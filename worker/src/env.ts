@@ -1,0 +1,7 @@
+import type { LedgerDO } from "./ledger-do";
+
+export interface Env {
+  LEDGER: DurableObjectNamespace<LedgerDO>;
+  ASSETS: Fetcher;
+  IMPORT_TOKEN: string;
+}

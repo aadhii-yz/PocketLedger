@@ -1179,6 +1179,16 @@
         "type": "file"
       },
       {
+        "help": "",
+        "hidden": false,
+        "id": "bool_products_is_active",
+        "name": "is_active",
+        "presentable": false,
+        "required": false,
+        "system": false,
+        "type": "bool"
+      },
+      {
         "hidden": false,
         "id": "autodate2990389176",
         "name": "created",
