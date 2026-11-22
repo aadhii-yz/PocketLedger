@@ -38,14 +38,46 @@ const locations = Array.isArray(locationsBody) ? locationsBody : locationsBody.d
 const mainShop = locations.find((l) => l.name === "Main Shop");
 if (!mainShop) throw new Error("imported database has no Main Shop location");
 
-const payload = Object.entries(accounts).map(([key, account]) => ({
+// Seed the accounts first, then create the second shop with the admin token.
+const initialPayload = Object.entries(accounts).map(([key, account]) => ({
   ...account,
   assigned_shop: account.role === "pos" ? mainShop.id : "",
   _key: key,
 }));
+await admin("/seed-users", {
+  method: "POST",
+  body: JSON.stringify({ accounts: initialPayload }),
+});
 
+// The contract fixture expects a second shop for cross-shop rule assertions.
+let secondShop = locations.find((l) => l.name === "Test Shop Two");
+if (!secondShop) {
+  const loginRes = await fetch(`${TARGET_URL}/api/collections/users/auth-with-password`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      identity: accounts.admin.email,
+      password: accounts.admin.password,
+    }),
+  });
+  if (!loginRes.ok) throw new Error(`admin login failed: ${loginRes.status}`);
+  const { token } = await loginRes.json();
+  const created = await fetch(`${TARGET_URL}/api/custom/locations`, {
+    method: "POST",
+    headers: { authorization: token, "content-type": "application/json" },
+    body: JSON.stringify({ name: "Test Shop Two", type: "shop", is_active: true }),
+  });
+  if (!created.ok) throw new Error(`create Test Shop Two failed: ${created.status}`);
+  secondShop = await created.json();
+}
+
+const payload = Object.entries(accounts).map(([key, account]) => {
+  const assigned_shop =
+    account.role === "pos" ? (key === "pos2" ? secondShop.id : mainShop.id) : "";
+  return { ...account, assigned_shop, _key: key };
+});
 const result = await admin("/seed-users", {
   method: "POST",
   body: JSON.stringify({ accounts: payload }),
 });
-console.log(JSON.stringify({ mainShop: mainShop.id, seeded: result }, null, 2));
+console.log(JSON.stringify({ mainShop: mainShop.id, secondShop: secondShop.id, seeded: result }, null, 2));

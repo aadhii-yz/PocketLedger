@@ -41,10 +41,12 @@ export function listLocations(sql: SqlStorage, type: string): LocationView[] {
   return rows.map(locationView);
 }
 
+export type LocationCreated = Omit<LocationView, "address" | "phone">;
+
 export function createLocation(
   sql: SqlStorage,
   input: Record<string, unknown>,
-): LocationView {
+): LocationCreated {
   const name = text(input.name);
   const type = text(input.type);
   if (!name) fail(400, "name is required");
@@ -66,7 +68,7 @@ export function createLocation(
     text(input.phone),
     isActive ? 1 : 0,
   );
-  return { id, name, type, address: text(input.address), phone: text(input.phone), is_active: isActive };
+  return { id, name, type, is_active: isActive };
 }
 
 export function updateLocation(sql: SqlStorage, input: Record<string, unknown>): LocationView {
@@ -215,6 +217,8 @@ export function createLog(
 
 export interface LogView {
   id: string;
+  collectionId: string;
+  collectionName: string;
   level: string;
   message: string;
   status_code: number;
@@ -231,6 +235,8 @@ export function listLogs(sql: SqlStorage): LogView[] {
      FROM system_logs ORDER BY created DESC LIMIT 200`,
   ).map((l) => ({
     id: text(l.id),
+    collectionId: "pbc_296900318",
+    collectionName: "system_logs",
     level: text(l.level),
     message: text(l.message),
     status_code: Number(l.status_code),

@@ -3,6 +3,7 @@ import { signToken, verifyPassword, verifyToken } from "./auth";
 import type { Env } from "./env";
 import { LedgerDO, type BeginImportInput, type RpcResult, type SeedAccount } from "./ledger-do";
 import type { CurrentUser } from "./domain/util";
+import type { RecordInput, RecordQuery, StoredFile } from "./records";
 
 type AppEnv = { Bindings: Env; Variables: { user: CurrentUser } };
 
@@ -198,6 +199,7 @@ app.post("/api/collections/users/auth-with-password", async (c) => {
       role: user.role,
       assigned_shop: user.assigned_shop,
       verified: user.verified === 1,
+      lastResetSent: "",
       created: user.created,
       updated: user.updated,
     },
@@ -208,15 +210,24 @@ const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header("authorization") ?? "";
   const token = header.replace(/^Bearer\s+/i, "");
   if (!token || !c.env.JWT_SECRET) {
-    return c.json({ message: "The request requires valid record authorization token." }, 401);
+    return c.json(
+      { status: 401, message: "The request requires valid record authorization token.", data: {} },
+      401,
+    );
   }
   const payload = await verifyToken(token, c.env.JWT_SECRET);
   if (!payload) {
-    return c.json({ message: "The request requires valid record authorization token." }, 401);
+    return c.json(
+      { status: 401, message: "The request requires valid record authorization token.", data: {} },
+      401,
+    );
   }
   const user = await ledger(c.env).getUser(payload.id);
   if (!user) {
-    return c.json({ message: "The request requires valid record authorization token." }, 401);
+    return c.json(
+      { status: 401, message: "The request requires valid record authorization token.", data: {} },
+      401,
+    );
   }
   c.set("user", user);
   await next();
@@ -398,6 +409,128 @@ app.post("/api/custom/logs", requireRole("admin", "manager", "pos", "stock_entry
 });
 
 app.get("/api/custom/logs", requireRole("admin"), async (c) => customRoute(c, "logs.list", {}));
+
+// ---------------------------------------------------------------------------
+// PocketBase-compatible collection records + files (WP-3.2 / WP-3.6)
+// ---------------------------------------------------------------------------
+
+async function optionalUser(c: Context<AppEnv>): Promise<CurrentUser | null> {
+  const token = (c.req.header("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token || !c.env.JWT_SECRET) return null;
+  const payload = await verifyToken(token, c.env.JWT_SECRET);
+  if (!payload) return null;
+  return ledger(c.env).getUser(payload.id);
+}
+
+function pbResult(result: RpcResult, successStatus = 200): Response {
+  if (!result.ok) {
+    return response(result.body ?? { status: result.status, message: result.message, data: {} }, result.status);
+  }
+  return response(result.data, successStatus);
+}
+
+function recordQuery(c: Context<AppEnv>): RecordQuery {
+  return {
+    filter: c.req.query("filter") ?? "",
+    sort: c.req.query("sort") ?? "",
+    expand: c.req.query("expand") ?? "",
+    fields: c.req.query("fields") ?? "",
+    page: Number(c.req.query("page") ?? 1) || 1,
+    perPage: Number(c.req.query("perPage") ?? 30) || 30,
+  };
+}
+
+async function recordInput(c: Context<AppEnv>): Promise<RecordInput | null> {
+  const contentType = (c.req.header("content-type") ?? "").toLowerCase();
+  if (contentType.startsWith("multipart/form-data")) {
+    const form = await c.req.parseBody();
+    const body: Record<string, unknown> = {};
+    let file: StoredFile | undefined;
+    for (const [key, value] of Object.entries(form)) {
+      if (typeof value === "string") {
+        body[key] = value;
+      } else if (value instanceof File && key === "logo") {
+        file = {
+          filename: value.name,
+          contentType: value.type || "application/octet-stream",
+          bytes: await value.arrayBuffer(),
+        };
+      }
+    }
+    return { body, file };
+  }
+  const body = await jsonBody(c);
+  return body ? { body } : null;
+}
+
+app.get("/api/files/:collectionId/:recordId/:filename", async (c) => {
+  const file = await ledger(c.env).getFile(
+    c.req.param("collectionId"),
+    c.req.param("recordId"),
+    c.req.param("filename"),
+  );
+  if (!file) {
+    return c.json({ status: 404, message: "The requested resource wasn't found.", data: {} }, 404);
+  }
+  return new Response(file.bytes, { headers: { "content-type": file.contentType } });
+});
+
+app.get("/api/collections/:collection/records", async (c) => {
+  const user = await optionalUser(c);
+  const result = (await ledger(c.env).listRecords(
+    c.req.param("collection"),
+    recordQuery(c),
+    user,
+  )) as RpcResult;
+  return pbResult(result);
+});
+
+app.post("/api/collections/:collection/records", async (c) => {
+  const input = await recordInput(c);
+  if (!input) return response({ status: 400, message: "Failed to create record.", data: {} }, 400);
+  const user = await optionalUser(c);
+  const result = (await ledger(c.env).createRecord(
+    c.req.param("collection"),
+    input,
+    user,
+  )) as RpcResult;
+  return pbResult(result);
+});
+
+app.get("/api/collections/:collection/records/:id", async (c) => {
+  const user = await optionalUser(c);
+  const result = (await ledger(c.env).getRecord(
+    c.req.param("collection"),
+    c.req.param("id"),
+    { expand: c.req.query("expand") ?? "", fields: c.req.query("fields") ?? "" },
+    user,
+  )) as RpcResult;
+  return pbResult(result);
+});
+
+app.patch("/api/collections/:collection/records/:id", async (c) => {
+  const input = await recordInput(c);
+  if (!input) return response({ status: 400, message: "Failed to update record.", data: {} }, 400);
+  const user = await optionalUser(c);
+  const result = (await ledger(c.env).updateRecord(
+    c.req.param("collection"),
+    c.req.param("id"),
+    input,
+    user,
+  )) as RpcResult;
+  return pbResult(result);
+});
+
+app.delete("/api/collections/:collection/records/:id", async (c) => {
+  const user = await optionalUser(c);
+  const result = (await ledger(c.env).deleteRecord(
+    c.req.param("collection"),
+    c.req.param("id"),
+    user,
+  )) as RpcResult;
+  if (!result.ok) return pbResult(result);
+  return new Response(null, { status: 204 });
+});
 
 app.all("/api/*", (c) => c.json({ message: "not found" }, 404));
 

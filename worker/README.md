@@ -92,3 +92,30 @@ npm run test:phase2
 rollbacks, transfers, stats net of refunds, barcode PNGs and the last-unit
 concurrency case. Test-only admin fixtures (`/api/admin/products`, `/bills/:id`,
 `/stock`, `/transfers/:id/items`) are protected by `IMPORT_TOKEN`.
+
+## Phase 3: PocketBase-compatible records API
+
+`src/records.ts` + `src/filter.ts` + `src/pb-schema.ts` implement the
+collection surface the frontend uses:
+
+- list/get/create/update/delete at `/api/collections/:collection/records`
+- `page`, `perPage`, `filter`, `sort`, `fields`, `expand`
+  (nested expands up to two levels; `skipTotal` is accepted and ignored)
+- PocketBase metadata (`id`, `collectionId`, `collectionName`, physical
+  `created`/`updated`), booleans as JSON booleans, JSON columns parsed
+- per-collection rules from `collections/schema.go`, including POS bill scoping
+  and the `stock` update restriction
+- hooks: product `is_active` default/soft delete, location and vendor delete
+  guards, user password hashing, `system_logs` metadata
+- multipart `print_settings.logo`, public `GET /api/files/:collectionId/:recordId/:filename`
+
+The table metadata lives in `src/pb-schema.ts`; add fields there and in
+`migrations/0001_init.sql` together.
+
+```bash
+# full Phase 0 contract suite against the local Worker (fixture DB + users seeded)
+PB_URL=http://127.0.0.1:8787 npm run test:contract
+```
+
+`scripts/seed-users.mjs` also creates the fixture's `Test Shop Two` and assigns
+`pos2` to it, so the contract suite can run unchanged against the Worker.

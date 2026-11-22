@@ -5,6 +5,18 @@ import type { CurrentUser } from "./domain/util";
 import { DomainError, one, newId, now } from "./domain/util";
 import { runOperation, TRANSACTIONAL_OPERATIONS } from "./domain/dispatch";
 import { hashPassword } from "./auth";
+import {
+  createRecord as createRecordRow,
+  deleteRecord as deleteRecordRow,
+  getFile,
+  getRecord,
+  listRecords,
+  updateRecord as updateRecordRow,
+  PbError,
+  type FileResult,
+  type RecordInput,
+  type RecordQuery,
+} from "./records";
 
 interface Migration {
   name: string;
@@ -100,7 +112,7 @@ export interface TableSchema {
 
 export type RpcResult =
   | { ok: true; data: unknown }
-  | { ok: false; status: number; message: string };
+  | { ok: false; status: number; message: string; body?: unknown };
 
 export interface UserAuthRecord extends CurrentUser {
   password: string;
@@ -402,6 +414,93 @@ export class LedgerDO extends DurableObject<Env> {
         message: err instanceof Error ? err.message : "internal error",
       };
     }
+  }
+
+  listRecords(collection: string, query: RecordQuery, user: CurrentUser | null): RpcResult {
+    try {
+      return { ok: true, data: listRecords(this.ctx.storage.sql, collection, query, user) };
+    } catch (err) {
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
+      }
+      return { ok: false, status: 500, message: err instanceof Error ? err.message : "internal error" };
+    }
+  }
+
+  getRecord(
+    collection: string,
+    id: string,
+    query: Pick<RecordQuery, "expand" | "fields">,
+    user: CurrentUser | null,
+  ): RpcResult {
+    try {
+      return { ok: true, data: getRecord(this.ctx.storage.sql, collection, id, query, user) };
+    } catch (err) {
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
+      }
+      return { ok: false, status: 500, message: err instanceof Error ? err.message : "internal error" };
+    }
+  }
+
+  async createRecord(collection: string, input: RecordInput, user: CurrentUser | null): Promise<RpcResult> {
+    try {
+      const passwordHash = await this.passwordHashFor(collection, input);
+      const data = this.ctx.storage.transactionSync(() =>
+        createRecordRow(this.ctx.storage.sql, collection, input, user, passwordHash),
+      );
+      return { ok: true, data };
+    } catch (err) {
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
+      }
+      return { ok: false, status: 500, message: err instanceof Error ? err.message : "internal error" };
+    }
+  }
+
+  async updateRecord(
+    collection: string,
+    id: string,
+    input: RecordInput,
+    user: CurrentUser | null,
+  ): Promise<RpcResult> {
+    try {
+      const passwordHash = await this.passwordHashFor(collection, input);
+      const data = this.ctx.storage.transactionSync(() =>
+        updateRecordRow(this.ctx.storage.sql, collection, id, input, user, passwordHash),
+      );
+      return { ok: true, data };
+    } catch (err) {
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
+      }
+      return { ok: false, status: 500, message: err instanceof Error ? err.message : "internal error" };
+    }
+  }
+
+  deleteRecord(collection: string, id: string, user: CurrentUser | null): RpcResult {
+    try {
+      this.ctx.storage.transactionSync(() =>
+        deleteRecordRow(this.ctx.storage.sql, collection, id, user),
+      );
+      return { ok: true, data: null };
+    } catch (err) {
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
+      }
+      return { ok: false, status: 500, message: err instanceof Error ? err.message : "internal error" };
+    }
+  }
+
+  getFile(collectionId: string, recordId: string, filename: string): FileResult | null {
+    return getFile(this.ctx.storage.sql, collectionId, recordId, filename);
+  }
+
+  private async passwordHashFor(collection: string, input: RecordInput): Promise<string | null> {
+    if (collection !== "users") return null;
+    const password = input.body.password;
+    if (typeof password !== "string" || password === "") return null;
+    return hashPassword(password);
   }
 
   getUser(id: string): CurrentUser | null {
