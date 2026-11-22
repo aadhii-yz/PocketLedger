@@ -1,0 +1,19 @@
+{
+  "item_metadata": [
+    "id",
+    "collectionId",
+    "collectionName"
+  ],
+  "return_metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ],
+  "return_item_metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ]
+}

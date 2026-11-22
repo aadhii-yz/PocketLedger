@@ -1,0 +1,7 @@
+{
+  "collectionId": "_pb_users_auth_",
+  "exp": "<exp>",
+  "id": "<id>",
+  "refreshable": true,
+  "type": "auth"
+}

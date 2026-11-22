@@ -1,0 +1,20 @@
+[
+  {
+    "type": "adjustment",
+    "quantity": 1,
+    "location_name": "Central Warehouse",
+    "note": "contract setup"
+  },
+  {
+    "type": "adjustment",
+    "quantity": 1,
+    "location_name": "Main Shop",
+    "note": "third"
+  },
+  {
+    "type": "purchase",
+    "quantity": 2,
+    "location_name": "Central Warehouse",
+    "note": "second"
+  }
+]

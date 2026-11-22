@@ -1,0 +1,17 @@
+{
+  "metadata": [
+    "id",
+    "collectionId",
+    "collectionName"
+  ],
+  "fields": [
+    "address",
+    "collectionId",
+    "collectionName",
+    "id",
+    "is_active",
+    "name",
+    "phone",
+    "type"
+  ]
+}

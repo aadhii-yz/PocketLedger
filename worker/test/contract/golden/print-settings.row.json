@@ -1,0 +1,22 @@
+{
+  "row": {
+    "id": "<id>",
+    "shop_name": "MY Garments",
+    "shop_address": "",
+    "shop_phone": "",
+    "gst_number": "",
+    "receipt_footer": "Thank you for your purchase. :)",
+    "show_customer_info": true,
+    "show_tax_breakdown": true,
+    "barcode_show_sku": true,
+    "barcode_show_price": true,
+    "receipt_printer": "",
+    "label_printer": "",
+    "logo": ""
+  },
+  "envelope": {
+    "page": 1,
+    "perPage": 1,
+    "totalPages": 1
+  }
+}

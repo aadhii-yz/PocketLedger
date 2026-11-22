@@ -1,0 +1,20 @@
+{
+  "aggregate_keys": [
+    "month_revenue",
+    "payment_methods",
+    "today_revenue",
+    "top_products",
+    "week_revenue"
+  ],
+  "top_product_keys": [
+    "product_id",
+    "product_name",
+    "total_qty",
+    "total_rev"
+  ],
+  "payment_keys": [
+    "count",
+    "method",
+    "total"
+  ]
+}

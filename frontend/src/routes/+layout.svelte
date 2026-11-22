@@ -5,11 +5,11 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import ImprovedSidebar from "$lib/components/ImprovedSidebar.svelte";
   import FluidLayout from "$lib/components/FluidLayout.svelte";
-  import { page } from "$app/stores";
+  import { page } from "$app/state";
   import { getIsAuth } from "$lib/authStore.svelte";
 
   let { children } = $props();
-  const currentPath = $derived($page.url.pathname);
+  const currentPath = $derived(page.url.pathname);
   const showNav = $derived(getIsAuth() && currentPath !== "/");
   const contentMaxWidth = $derived(
     currentPath.startsWith("/billing") ? "full" : "7xl",

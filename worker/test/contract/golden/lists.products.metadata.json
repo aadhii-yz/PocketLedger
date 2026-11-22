@@ -1,0 +1,16 @@
+{
+  "metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ],
+  "category_expand_key": "category",
+  "paging_keys": [
+    "items",
+    "page",
+    "perPage",
+    "totalItems",
+    "totalPages"
+  ]
+}

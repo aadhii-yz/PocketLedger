@@ -1,0 +1,12 @@
+{
+  "collectionId": "pbc_296900318",
+  "collectionName": "system_logs",
+  "created": "<datetime>",
+  "details": "details",
+  "id": "<id>",
+  "level": "WARNING",
+  "message": "<log>",
+  "source": "billing",
+  "status_code": 418,
+  "user_id": "<id>"
+}

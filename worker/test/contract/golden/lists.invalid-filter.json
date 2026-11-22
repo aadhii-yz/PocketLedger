@@ -1,0 +1,12 @@
+{
+  "unknown_field": {
+    "data": {},
+    "message": "Something went wrong while processing your request.",
+    "status": 400
+  },
+  "unknown_operator": {
+    "data": {},
+    "message": "Something went wrong while processing your request.",
+    "status": 400
+  }
+}

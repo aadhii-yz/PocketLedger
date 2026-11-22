@@ -1,0 +1,14 @@
+[
+  {
+    "message": "from_location and to_location are required"
+  },
+  {
+    "message": "from_location and to_location must be different"
+  },
+  {
+    "message": "items cannot be empty"
+  },
+  {
+    "message": "all item quantities must be positive"
+  }
+]

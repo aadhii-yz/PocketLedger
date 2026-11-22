@@ -1,0 +1,11 @@
+{
+  "warehouse": {
+    "address": "",
+    "id": "<id>",
+    "is_active": true,
+    "name": "Central Warehouse",
+    "phone": "",
+    "type": "warehouse"
+  },
+  "active_count_positive": true
+}

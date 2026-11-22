@@ -1,0 +1,16 @@
+{
+  "created": {
+    "id": "<id>",
+    "is_active": true,
+    "name": "<shop_name>",
+    "type": "shop"
+  },
+  "patched": {
+    "address": "2 Road",
+    "id": "<id>",
+    "is_active": true,
+    "name": "<shop_name> Renamed",
+    "phone": "456",
+    "type": "shop"
+  }
+}

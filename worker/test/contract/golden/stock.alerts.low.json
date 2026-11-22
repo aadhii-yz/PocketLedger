@@ -1,0 +1,6 @@
+{
+  "product_id": "<id>",
+  "product_name": "Stock Low Alert",
+  "quantity": 2,
+  "low_stock_threshold": 5
+}

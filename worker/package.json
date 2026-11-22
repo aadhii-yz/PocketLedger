@@ -1,0 +1,18 @@
+{
+  "name": "pocketledger-worker",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test:contract": "vitest run --config vitest.contract.config.ts",
+    "test:contract:update": "UPDATE_GOLDEN=1 vitest run --config vitest.contract.config.ts",
+    "extract:usage": "node scripts/extract-pb-usage.mjs",
+    "reference:start": "bash scripts/start-reference.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "pocketbase": "0.26.8",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.1"
+  }
+}

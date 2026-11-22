@@ -1,0 +1,32 @@
+[
+  {
+    "status": 400,
+    "body": {
+      "message": "cart is empty"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "each item requires a product_id"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "item quantity must be a positive number"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "item unit_price must be a non-negative number"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "item discount_percent must be between 0 and 100"
+    }
+  }
+]

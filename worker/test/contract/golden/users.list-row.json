@@ -1,0 +1,7 @@
+{
+  "email": "test-admin@pocketledger.test",
+  "role": "admin",
+  "verified": true,
+  "has_created": true,
+  "has_last_reset_sent": true
+}

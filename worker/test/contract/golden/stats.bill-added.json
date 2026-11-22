@@ -1,0 +1,9 @@
+{
+  "bill_number": "<bill_number>",
+  "delta": 10000,
+  "top": {
+    "product_name": "Stats Product A",
+    "total_qty": 100,
+    "total_rev": 10000
+  }
+}

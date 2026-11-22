@@ -1,0 +1,12 @@
+{
+  "batch_number": "<vendor_label>",
+  "created": "<datetime>",
+  "id": "<id>",
+  "item_count": 1,
+  "location": "<id>",
+  "location_name": "Central Warehouse",
+  "note": "",
+  "total_quantity": 1,
+  "vendor": "<vendor>",
+  "vendor_name": "<vendor>"
+}

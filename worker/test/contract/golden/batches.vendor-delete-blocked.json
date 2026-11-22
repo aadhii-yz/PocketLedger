@@ -1,0 +1,3 @@
+{
+  "message": "Cannot delete a vendor that has purchase batches. Batches keep the vendor history."
+}

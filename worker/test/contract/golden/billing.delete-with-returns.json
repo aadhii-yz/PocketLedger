@@ -1,0 +1,10 @@
+{
+  "stock_after_sale": 8,
+  "stock_after_return": 9,
+  "stock_after_failed_delete": 9,
+  "status": 422,
+  "message_shape": "failed to delete bill item for \"Billing Delete Returned\": the record cannot be deleted because it is part of a required reference in record <id> (bill_return_items collection)",
+  "returns_intact": 1,
+  "return_items_intact": 1,
+  "bill_intact": true
+}

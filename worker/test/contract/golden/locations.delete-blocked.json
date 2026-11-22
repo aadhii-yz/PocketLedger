@@ -1,0 +1,5 @@
+{
+  "data": {},
+  "message": "Cannot delete a location that has associated stock, bills, or transfers.",
+  "status": 400
+}

@@ -1,0 +1,20 @@
+{
+  "denied": {
+    "data": {},
+    "message": "Failed to create record.",
+    "status": 400
+  },
+  "allowed_keys": [
+    "batch",
+    "collectionId",
+    "collectionName",
+    "created",
+    "id",
+    "location",
+    "note",
+    "product",
+    "quantity",
+    "reference",
+    "type"
+  ]
+}

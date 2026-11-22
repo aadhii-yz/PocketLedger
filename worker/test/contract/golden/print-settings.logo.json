@@ -1,0 +1,6 @@
+{
+  "logo_pattern": "logo_<hash>.png",
+  "file_status": 200,
+  "content_type": "image/png",
+  "thumb_status": 200
+}

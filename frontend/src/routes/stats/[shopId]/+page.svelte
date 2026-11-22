@@ -26,7 +26,7 @@
   } from "lucide-svelte";
   import { customFetch, pb } from "$lib/pb";
   import { goto } from "$app/navigation";
-  import { page } from "$app/stores";
+  import { page } from "$app/state";
   import { onMount } from "svelte";
 
   interface DashboardStats {
@@ -59,7 +59,7 @@
     created: string;
   }
 
-  let shopId = $derived($page.params.shopId ?? "");
+  let shopId = $derived(page.params.shopId ?? "");
   let shopName = $state("Shop");
   let stats = $state<DashboardStats | null>(null);
   let lowStock = $state<LowStockAlert[]>([]);

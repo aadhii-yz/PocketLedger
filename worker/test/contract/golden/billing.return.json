@@ -1,0 +1,27 @@
+{
+  "first": {
+    "refund_total": 92.57,
+    "header": {
+      "bill": "<id>",
+      "collectionId": "pbc_676150460",
+      "collectionName": "bill_returns",
+      "created": "<datetime>",
+      "created_by": "<id>",
+      "id": "<id>",
+      "note": "one",
+      "payment_method": "upi",
+      "refund_total": 92.57,
+      "shop": "<id>"
+    }
+  },
+  "return_item": {
+    "quantity": 1,
+    "discount_amount": 10,
+    "line_total": 90,
+    "tax_amount": 4.5,
+    "refund_amount": 92.57
+  },
+  "over_return": {
+    "message": "only 0 unit(s) left to return for Billing Return One"
+  }
+}

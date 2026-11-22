@@ -1,0 +1,26 @@
+[
+  {
+    "status": 400,
+    "body": {
+      "message": "product_id is required"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "type must be one of: purchase, adjustment"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "quantity must be a non-zero number"
+    }
+  },
+  {
+    "status": 400,
+    "body": {
+      "message": "purchase quantity must be positive"
+    }
+  }
+]

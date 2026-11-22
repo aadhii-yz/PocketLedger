@@ -1,0 +1,8 @@
+{
+  "insufficient": {
+    "message": "insufficient stock for \"Transfer Low Source\" at source (available: 1.00, requested: 5.00)"
+  },
+  "missing": {
+    "message": "no stock record for \"Transfer No Source\" at source location — add stock first"
+  }
+}

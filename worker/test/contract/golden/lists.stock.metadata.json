@@ -1,0 +1,27 @@
+{
+  "metadata": [
+    "id",
+    "collectionId",
+    "collectionName"
+  ],
+  "product_expand_keys": [
+    "barcode",
+    "category",
+    "collectionId",
+    "collectionName",
+    "cost_price",
+    "created",
+    "details",
+    "expand",
+    "id",
+    "image",
+    "is_active",
+    "name",
+    "selling_price",
+    "sku",
+    "tax_rate",
+    "unit"
+  ],
+  "has_nested_category": true,
+  "location_expand_name": "Central Warehouse"
+}

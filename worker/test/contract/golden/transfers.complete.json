@@ -1,0 +1,24 @@
+{
+  "response": {
+    "transfer_id": "<id>",
+    "transfer_number": "<transfer_number>"
+  },
+  "detail": {
+    "status": "pending",
+    "from_name": "Central Warehouse",
+    "to_name": "Test Shop Two",
+    "items": [
+      {
+        "product_name": "Transfer Product A",
+        "sku": "CT-TRF-A",
+        "selling_price": 15,
+        "quantity": 2,
+        "note": "line note"
+      }
+    ]
+  },
+  "movement_types": [
+    "transfer_in",
+    "transfer_out"
+  ]
+}

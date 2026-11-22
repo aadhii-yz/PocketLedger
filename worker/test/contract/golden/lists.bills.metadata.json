@@ -1,0 +1,17 @@
+{
+  "metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ],
+  "paging_keys": [
+    "items",
+    "page",
+    "perPage",
+    "totalItems",
+    "totalPages"
+  ],
+  "search_count_positive": true,
+  "case_insensitive": true
+}

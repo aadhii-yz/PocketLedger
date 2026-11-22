@@ -1,0 +1,8 @@
+{
+  "denied": {
+    "data": {},
+    "message": "The requested resource wasn't found.",
+    "status": 404
+  },
+  "allowed_status": 200
+}

@@ -1,0 +1,15 @@
+{
+  "user_metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created",
+    "updated"
+  ],
+  "log_metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ]
+}

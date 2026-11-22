@@ -1,0 +1,12 @@
+{
+  "id": "<id>",
+  "collectionId": "_pb_users_auth_",
+  "collectionName": "users",
+  "email": "test-pos@pocketledger.test",
+  "name": "Test Pos",
+  "role": "pos",
+  "assigned_shop": "<id>",
+  "verified": true,
+  "created": "<datetime>",
+  "updated": "<datetime>"
+}

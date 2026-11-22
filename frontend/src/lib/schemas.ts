@@ -230,10 +230,10 @@ export const ProductFormSchema = z.object({
   categoryId: z.string().optional(),
   unit: UnitSchema.optional(),
   sellingPrice: z.coerce
-    .number({ invalid_type_error: 'Selling price must be a number' })
+    .number({ error: 'Selling price must be a number' })
     .nonnegative('Selling price cannot be negative'),
   costPrice: z.coerce
-    .number({ invalid_type_error: 'Cost price must be a number' })
+    .number({ error: 'Cost price must be a number' })
     .nonnegative('Cost price cannot be negative'),
   taxRate: z.coerce.number().min(0).max(100).default(0),
 });
@@ -253,7 +253,7 @@ export const UserCreateFormSchema = UserFormSchema.extend({
 export const StockAdjustFormSchema = z.object({
   productId: z.string().min(1, 'Please select a product'),
   quantity: z.coerce
-    .number({ invalid_type_error: 'Quantity must be a number' })
+    .number({ error: 'Quantity must be a number' })
     .refine(q => q !== 0, { message: 'Quantity cannot be zero' }),
   type: StockMovementTypeSchema,
   note: z.string().optional(),
@@ -299,5 +299,5 @@ export const StockBatchFormSchema = z.object({
 
 /** Returns the first human-readable error message from a failed safeParse. */
 export function firstError(error: z.ZodError): string {
-  return error.errors[0]?.message ?? 'Validation failed';
+  return error.issues[0]?.message ?? 'Validation failed';
 }

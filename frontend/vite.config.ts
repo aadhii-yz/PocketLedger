@@ -1,15 +1,24 @@
+import adapter from '@sveltejs/adapter-static';
 import tailwindcss from '@tailwindcss/vite';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const noPwa = process.env.NO_PWA === '1';
 
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
-		sveltekit(),
-		!noPwa && VitePWA({
+		sveltekit({
+			alias: { $lib: 'src/lib' },
+			compilerOptions: {
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+			adapter: adapter({ fallback: 'index.html' }),
+			prerender: { handleHttpError: 'warn' }
+		}),
+		VitePWA({
+			outDir: '.svelte-kit/output/client',
 			registerType: 'autoUpdate',
 			injectRegister: null,
 			manifest: {
@@ -53,5 +62,5 @@ export default defineConfig({
 				]
 			}
 		})
-	].filter(Boolean)
+	]
 });

@@ -1,0 +1,122 @@
+[
+  {
+    "label": "pos stock adjust",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos stock threshold",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos stock alerts",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos stock movements",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos batch create",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos batch list",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos batch preview",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos vendor list",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos transfer list",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos transfer create",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos users",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos logs",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos location create",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos barcode generate",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "pos bill delete",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock bill create",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock bill return",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock bill delete",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock users",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock logs",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock location create",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "stock vendor delete",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "manager logs",
+    "status": 403,
+    "message": "insufficient role"
+  },
+  {
+    "label": "manager vendor delete",
+    "status": 403,
+    "message": "insufficient role"
+  }
+]

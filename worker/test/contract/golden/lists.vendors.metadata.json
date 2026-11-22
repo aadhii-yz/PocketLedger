@@ -1,0 +1,18 @@
+{
+  "metadata": [
+    "id",
+    "collectionId",
+    "collectionName",
+    "created"
+  ],
+  "keys": [
+    "address",
+    "collectionId",
+    "collectionName",
+    "created",
+    "id",
+    "name",
+    "note",
+    "phone"
+  ]
+}

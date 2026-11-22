@@ -24,7 +24,7 @@
   import AccountSwitcher from "./AccountSwitcher.svelte";
   import LogoutDialog from "./LogoutDialog.svelte";
   import { goto } from "$app/navigation";
-  import { page } from "$app/stores";
+  import { page } from "$app/state";
   import { onMount } from "svelte";
   import { pb } from "$lib/pb";
   import { fly, slide } from "svelte/transition";
@@ -202,7 +202,7 @@
       <!-- Navigation -->
       <nav class="flex-1 px-3 space-y-1 overflow-y-auto">
         {#each menuItems as item}
-          {@const active = $page.url.pathname === item.path}
+          {@const active = page.url.pathname === item.path}
           <button
             onclick={() => handleNav(item.path)}
             class="w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-all hover:translate-x-0.5 {active
@@ -329,7 +329,7 @@
     >
       <nav class="p-3 space-y-1">
         {#each menuItems as item}
-          {@const active = $page.url.pathname === item.path}
+          {@const active = page.url.pathname === item.path}
           <button
             onclick={() => handleNav(item.path)}
             class="w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-all {active

@@ -1,0 +1,34 @@
+{
+  "response": {
+    "batch_id": "<id>",
+    "batch_number": "<explicit_batch>"
+  },
+  "detail": {
+    "batch_number": "<explicit_batch>",
+    "created": "<datetime>",
+    "id": "<id>",
+    "item_count": 2,
+    "items": [
+      {
+        "created": "<datetime>",
+        "product_id": "<product>",
+        "product_name": "Batch Product A",
+        "quantity": 3,
+        "sku": "CT-BATCH-A"
+      },
+      {
+        "created": "<datetime>",
+        "product_id": "<product>",
+        "product_name": "Batch Product B",
+        "quantity": 2,
+        "sku": "CT-BATCH-B"
+      }
+    ],
+    "location": "<id>",
+    "location_name": "Central Warehouse",
+    "note": "explicit",
+    "total_quantity": 5,
+    "vendor": "",
+    "vendor_name": ""
+  }
+}

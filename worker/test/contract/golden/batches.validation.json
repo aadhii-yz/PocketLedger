@@ -1,0 +1,17 @@
+[
+  {
+    "message": "location_id is required"
+  },
+  {
+    "message": "items cannot be empty"
+  },
+  {
+    "message": "each item must have a product_id"
+  },
+  {
+    "message": "all item quantities must be positive"
+  },
+  {
+    "message": "duplicate product in items"
+  }
+]

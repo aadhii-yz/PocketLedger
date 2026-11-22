@@ -1,0 +1,32 @@
+{
+  "admin": {
+    "email": "test-admin@pocketledger.test",
+    "password": "test-admin-pass-123",
+    "name": "Test Admin",
+    "role": "admin"
+  },
+  "manager": {
+    "email": "test-manager@pocketledger.test",
+    "password": "test-manager-pass-123",
+    "name": "Test Manager",
+    "role": "manager"
+  },
+  "pos": {
+    "email": "test-pos@pocketledger.test",
+    "password": "test-pos-pass-123",
+    "name": "Test Pos",
+    "role": "pos"
+  },
+  "pos2": {
+    "email": "test-pos2@pocketledger.test",
+    "password": "test-pos2-pass-123",
+    "name": "Test Pos Two",
+    "role": "pos"
+  },
+  "stock": {
+    "email": "test-stock@pocketledger.test",
+    "password": "test-stock-pass-123",
+    "name": "Test Stock",
+    "role": "stock_entry"
+  }
+}

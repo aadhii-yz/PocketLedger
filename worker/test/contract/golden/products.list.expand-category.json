@@ -1,0 +1,14 @@
+{
+  "envelope_keys": [
+    "items",
+    "page",
+    "perPage",
+    "totalItems",
+    "totalPages"
+  ],
+  "first": {
+    "sku": "<sku>",
+    "category_name": "Contract Products",
+    "has_category_id": true
+  }
+}

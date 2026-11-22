@@ -8,7 +8,9 @@ export type { AuthUser } from '$lib/schemas';
 // This detects the current URL the user is visiting and uses it as the base
 export const PB_URL = import.meta.env.VITE_PB_URL && import.meta.env.VITE_PB_URL !== '/'
     ? import.meta.env.VITE_PB_URL
-    : window.location.origin;
+    : typeof window !== 'undefined'
+      ? window.location.origin
+      : '';
 
 export const pb = new PocketBase(PB_URL);
 

@@ -1,0 +1,15 @@
+{
+  "body": {
+    "status": "ok"
+  },
+  "movement": {
+    "created": "<datetime>",
+    "id": "<id>",
+    "location": "<id>",
+    "location_name": "Central Warehouse",
+    "note": "initial",
+    "quantity": 10,
+    "reference": "",
+    "type": "purchase"
+  }
+}

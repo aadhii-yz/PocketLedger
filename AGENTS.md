@@ -7,7 +7,7 @@ Guide for AI assistants working in the PocketLedger monorepo: a single-store poi
 Three main components plus docs:
 
 1. **`backend/`** — Go + [PocketBase](https://pocketbase.io/) v0.39.9 (Go 1.26.5, SQLite via `modernc.org/sqlite`, CGO-free). PocketBase provides the REST API, auth, and storage; all business logic is custom handlers under `/api/custom/*`. Schema is bootstrapped idempotently at startup — there are no migrations.
-2. **`frontend/`** — SvelteKit 5 (runes mode) static-adapter PWA, Tailwind CSS v4. Built to `frontend/build/` and copied into `backend/pb_public/` so the Go binary serves the SPA on `:8090`.
+2. **`frontend/`** — SvelteKit 3 / Svelte 5 (runes mode) static-adapter PWA, Tailwind CSS v4. Built to `frontend/build/` and copied into `backend/pb_public/` so the Go binary serves the SPA on `:8090`.
 3. **`companion_app/`** — Flutter app (`pocketledger_print`, v1.2.1) that prints to LAN/USB thermal printers (TSPL label + ESC/POS receipt). Dual mode: embedded WebView (JS channel) or local HTTP server on `localhost:8765` for browser users.
 4. **`docs-site/`** — Starlight (Astro) docs deployed to GitHub Pages at `https://aadhii-yz.github.io/PocketLedger/`, with `llms.txt`/`llms-full.txt` generated at build time.
 
@@ -72,12 +72,12 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 
 ### Frontend (`frontend/`)
 
-- SvelteKit 5, static adapter (`fallback: index.html`), **runes mode enforced project-wide** via `svelte.config.js`. Root `+layout.ts`: `prerender = true`, `trailingSlash = 'always'`.
+- SvelteKit 3 (Svelte 5), static adapter (`fallback: index.html`), **runes mode enforced project-wide** via the `sveltekit({ compilerOptions })` plugin in `vite.config.ts`. Root `+layout.ts`: `prerender = true`, `trailingSlash = 'always'`.
 - **Dynamic-param routes require a companion `+page.ts`** with `export const prerender = false; export const ssr = false;` (e.g. `/stats/[shopId]/`, `/billing/history/`); `/stats/overview` needs only `ssr = false`. Otherwise the static build fails.
 - **Data flow**: pages read PocketBase via the `pb` singleton or `customFetch('/api/custom/...')` from `src/lib/pb.ts`; form input is validated with zod `safeParse` + `firstError()`; lists render through the shared `DataTable` component.
 - **Auth/state**: `pb.authStore` is the source of truth; `authStore.svelte.ts` exposes a reactive runes mirror (`getIsAuth()`); `accountStore.ts` persists multiple saved accounts in localStorage (`pl_accounts`) and switching accounts does a hard `window.location.href` navigation. `mapRole` maps PocketBase role → frontend role (admin/manager/pos→billing/stock_entry→stock, default billing).
 - **Printing** (`src/lib/print.ts`): `printReceipt(bill, settings)` and `printBarcode(product, settings)` follow a **four-step fallback chain**: (1) Flutter JS channel (`window.flutter_inappwebview.callHandler('FlutterPrint', ...)`) — fire-and-forget; (2) companion HTTP at `localhost:8765` — 800 ms availability probe, then POST; (3) QZ Tray raw (lazy `import('qz-tray')`, unsigned mode); (4) `window.open` + browser print dialog. `printBarcode` accepts a `copies` count; label/receipt HTML (and ESC/POS bytes for the QZ path) are built client-side.
-- **PWA is hand-rolled**: `vite-plugin-pwa` with `injectRegister: null` (the static adapter re-processes HTML, so auto-injection never runs); the manifest `<link>` and `<script src="/registerSW.js">` are hardcoded in `app.html`. Workbox rules (`vite.config.ts`): `products|categories|locations` → StaleWhileRevalidate (5 min — reference data, safe to serve stale), `stock` → **NetworkOnly** (quantities must be live to prevent overselling at POS) and `/api/custom/*` → **NetworkOnly** (billing writes, transfers, stats — stale financial data is misleading). The billing page disables checkout when offline; `OfflineIndicator.svelte` shows a fixed-bottom banner on all routes via the root layout. `NO_PWA=1` disables the plugin entirely.
+- **PWA is hand-rolled**: `vite-plugin-pwa` with `injectRegister: null` (the static adapter re-processes HTML, so auto-injection never runs); the manifest `<link>` and `<script src="/registerSW.js">` are hardcoded in `app.html`. Workbox rules (`vite.config.ts`): `products|categories|locations` → StaleWhileRevalidate (5 min — reference data, safe to serve stale), `stock` → **NetworkOnly** (quantities must be live to prevent overselling at POS) and `/api/custom/*` → **NetworkOnly** (billing writes, transfers, stats — stale financial data is misleading). The billing page disables checkout when offline; `OfflineIndicator.svelte` shows a fixed-bottom banner on all routes via the root layout.
 - `PB_URL` = `VITE_PB_URL` when set and not `/`, else `window.location.origin` (same-origin). Always import it from `pb.ts`, never re-derive. `VITE_PB_URL=http://localhost:8090` in `frontend/.env` for local dev.
 
 ### Companion app (`companion_app/`)
@@ -142,7 +142,7 @@ Stock is keyed by `(product, location)`; uniqueness is now enforced by the DB in
 ```bash
 make run            # full build (frontend + backend + copy) then serve on :8090
 make build          # = frontend backend copy
-make frontend       # npm i && npm run build (NO_PWA=1 skips service worker)
+make frontend       # npm i && npm run build
 make backend        # cd backend && go mod tidy && go build -ldflags="-s -w" -o backend .
 make copy           # rm -rf backend/pb_public; cp -r frontend/build backend/pb_public
 make dev-frontend   # Vite dev server (hot reload) on :5173
@@ -157,7 +157,7 @@ Full-stack dev: `make dev-frontend` alongside a pre-built backend (`make backend
 ```bash
 cd frontend && npm run check       # svelte-check + tsc — the repo's only automated QA gate
 cd frontend && npm run check:watch
-cd frontend && npm run build       # NO_PWA=1 skips service-worker generation
+cd frontend && npm run build
 ```
 
 ### Backend only
@@ -221,14 +221,13 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 | `frontend/src/lib/pb.ts` | `PB_URL`, `pb` singleton, `customFetch`, `mapRole` |
 | `frontend/src/lib/print.ts` | 4-step print fallback chain (889 lines) |
 | `frontend/src/lib/components/DataTable.svelte` | Standard table/pagination component |
-| `frontend/vite.config.ts` | PWA/Workbox offline strategy; `NO_PWA=1` toggle |
-| `frontend/svelte.config.js` | Runes-mode enforcement, static adapter |
+| `frontend/vite.config.ts` | SvelteKit config (adapter, runes, `$lib` alias) + PWA/Workbox offline strategy |
 | `frontend/src/app.html` | Manual PWA manifest/registerSW wiring |
 | `companion_app/lib/services/tspl_printer.dart` | TSPL label printing (templates, copies, ribbon mode) |
 | `companion_app/lib/services/escpos_printer.dart` | ESC/POS receipt printing |
 | `companion_app/lib/services/printer_discovery.dart` | Per-platform printer auto-detection |
 | `companion_app/lib/services/wifi_config_screen.dart` | Label-printer WiFi wizard (firmware quirks) |
-| `Makefile` | Build orchestration + `NO_PWA` |
+| `Makefile` | Build orchestration |
 | `.github/workflows/release.yml` | Backend release (tag convention `backend-v*`) |
 | `docs-site/astro.config.mjs` | Docs site config, sidebar, AI footer override |
 | `entrypoint.sh` | Container entrypoint (superuser upsert + serve) |
@@ -237,9 +236,9 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 
 - **Go**: `go 1.26.5` (go.mod); `golang:1.26-alpine` in Dockerfile; CI `setup-go 1.26`. PocketBase pinned `v0.39.9`.
 - **Node**: **no version pin** anywhere (no `.nvmrc`/`engines`). Effective: Docker `node:25-alpine`, release CI Node 24, docs CI Node 22. Target Node 22+.
-- **Package manager**: **npm only** (committed lockfiles; no bun/yarn/pnpm). `frontend/.npmrc` sets `legacy-peer-deps=true` (Vite 8 peer deps) and `engine-strict=true`. `package.json` `overrides` patch CVEs in transitive deps: `cookie`, `serialize-javascript`, `brace-expansion` — add new deps with these constraints in mind.
+- **Package manager**: **npm only** (committed lockfiles; no bun/yarn/pnpm). `frontend/.npmrc` sets `legacy-peer-deps=true` (Vite 8 peer deps) and `engine-strict=true`. `package.json` `overrides` patch CVEs in transitive deps (`serialize-javascript`, `brace-expansion`, `dompurify`, `fast-uri`, `glob`, `minimatch`, `source-map-js`) — add new deps with these constraints in mind.
 - **Flutter**: `stable` channel, SDK `>=3.3.0 <4.0.0`; `pubspec.lock` committed (CI caches keyed on it).
-- **Frontend stack**: Svelte 5.55, Vite 8, Tailwind v4 (theme in `src/styles/theme.css`), zod, pocketbase client, chart.js + svelte-chartjs, lucide-svelte, date-fns, qz-tray (lazy), @zxing/browser + @zxing/library (both installed explicitly — npm won't auto-install the peer dep), canvas-confetti, clsx, tailwind-merge.
+- **Frontend stack**: Svelte 5.59, SvelteKit 3.4, Vite 8.3, Tailwind v4 (theme in `src/styles/theme.css`), zod 4, pocketbase client, chart.js + svelte-chartjs, lucide-svelte, date-fns, qz-tray (lazy), @zxing/browser + @zxing/library (both installed explicitly — npm won't auto-install the peer dep), canvas-confetti, clsx, tailwind-merge.
 - **CI**: all three workflows are build/deploy-only; companion builds are manual `workflow_dispatch`.
 - **Camera barcode scanning** (`BarcodeScanner.svelte`) needs HTTPS or `localhost`; `@zxing/browser` is iOS-only fallback (Android uses native `BarcodeDetector`).
 

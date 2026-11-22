@@ -1,0 +1,21 @@
+{
+  "record": {
+    "id": "<id>",
+    "collectionId": "pbc_4092854851",
+    "collectionName": "products",
+    "name": "Contract Product",
+    "sku": "<sku>",
+    "barcode": "",
+    "category": "<id>",
+    "cost_price": 12.5,
+    "selling_price": 25,
+    "tax_rate": 5,
+    "details": {
+      "Color": "Red",
+      "Size": "XL"
+    },
+    "is_active": true,
+    "created": "<datetime>"
+  },
+  "is_active_defaulted": true
+}
