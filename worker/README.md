@@ -45,8 +45,15 @@ Gate 0: suite green against the Go backend on a fresh snapshot (117 tests,
 ## Phase 1: Worker, schema, import
 
 `src/index.ts` is a Hono Worker; `src/ledger-do.ts` is the single SQLite-backed
-`LedgerDO` named `main`. The schema lives in `migrations/0001_init.sql` and is
-applied on DO start under `blockConcurrencyWhile`, recorded in `_migrations`.
+`LedgerDO` named `main`. The schema lives in numbered files under
+`migrations/` and is applied on DO start under `blockConcurrencyWhile`,
+recorded in `_migrations`.
+
+**Schema changes:** add a new migration file (`0002_*.sql`), import it in
+`src/ledger-do.ts`, and append it to `MIGRATIONS`. Never edit an already-applied
+migration: `_migrations` will skip it. Update `src/pb-schema.ts` and
+`PUBLIC_TABLES` when the change adds tables or fields exposed by the records
+API/backup. The initial `0001_init.sql` is already applied everywhere.
 
 ```bash
 # terminal 1: local Worker + Durable Object SQLite under temp/phase1/wrangler
@@ -109,8 +116,8 @@ collection surface the frontend uses:
   guards, user password hashing, `system_logs` metadata
 - multipart `print_settings.logo`, public `GET /api/files/:collectionId/:recordId/:filename`
 
-The table metadata lives in `src/pb-schema.ts`; add fields there and in
-`migrations/0001_init.sql` together.
+The table metadata lives in `src/pb-schema.ts`. Add fields there and in a
+**new** numbered migration — not in the already-applied `0001_init.sql`.
 
 ```bash
 # full Phase 0 contract suite against the local Worker (fixture DB + users seeded)
@@ -212,6 +219,23 @@ npm run deploy:rehearsal
 # production after cutover
 npm run deploy
 ```
+
+### Deployments and Durable Object persistence
+
+A normal `wrangler deploy` replaces Worker code/assets but **does not reset the
+Durable Object**. The same Worker name, `LedgerDO` class, binding and
+`DO_NAME = "main"` reuse the same SQLite storage.
+
+- Frontend-only changes rebuild assets; the DO and its data are untouched.
+- Backend changes are picked up when the DO restarts. With the default
+  `deferred` strategy an active DO can keep old code for up to 5 minutes. For a
+  migration during a maintenance window, deploy with
+  `--durable-objects-code-update-mode immediate` to reset it right away.
+- New migrations run in the constructor under `blockConcurrencyWhile`; check
+  `/api/admin/health` → `migrations` after deploying.
+- Renaming the Worker, the DO class, or `DO_NAME` creates a different storage
+  identity. Do not do that without a data migration plan.
+- Deleting the Worker/namespace is destructive; a normal deploy is not.
 
 ### Restoring a nightly export
 

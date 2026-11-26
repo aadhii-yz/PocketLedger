@@ -193,6 +193,13 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 - **`dbx.Params` for all raw SQL**; `services/` must stay HTTP-free (pure logic operating on `app`/DB).
 - **Role enforcement** via `middleware.RequireRole(...)` chained after `apis.RequireAuth()` — never trust the client to scope data.
 
+### Worker (Cloudflare)
+
+- **Normal deploys preserve data.** `wrangler deploy` replaces code/assets; the `LedgerDO` named `main` keeps its SQLite storage as long as the Worker name, `LedgerDO` class, binding and `DO_NAME` stay unchanged. Frontend-only deploys never touch the DO.
+- **Schema changes are numbered migrations.** Add `worker/migrations/0002_*.sql`, import it in `worker/src/ledger-do.ts`, and append it to `MIGRATIONS`. Never edit an applied migration; `_migrations` will skip it. Update `src/pb-schema.ts` and `PUBLIC_TABLES` when tables/fields are added.
+- **Migrations run on DO start** under `blockConcurrencyWhile`. Default code-update strategy is deferred up to 5 minutes; use `--durable-objects-code-update-mode immediate` for a maintenance-window schema deploy. Verify via `/api/admin/health`.
+- **Renaming/deleting** the Worker, DO class, or `DO_NAME` creates a new storage identity; the old data is not carried over automatically.
+
 ### Frontend (TypeScript/Svelte)
 
 - **Single source of truth for types**: `src/lib/schemas.ts` — zod collection schemas (snake_case, matching `backend/pb_schema.json`), `z.infer<>` TS types, form input schemas, `firstError()`. Don't define PocketBase record types elsewhere.
