@@ -18,6 +18,7 @@
     Receipt,
     History,
     Activity,
+    Archive,
     X,
     CircleHelp,
   } from "lucide-svelte";
@@ -62,6 +63,7 @@
   const adminMenuItems: MenuItem[] = [
     { label: "Users", icon: Users, path: "/admin/users" },
     { label: "System Logs", icon: Activity, path: "/admin/logs" },
+    { label: "Backups", icon: Archive, path: "/admin/backups" },
   ];
 
   function getMenuItems(role: string): MenuItem[] {

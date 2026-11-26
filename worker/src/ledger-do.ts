@@ -74,6 +74,8 @@ export interface BeginImportInput {
   source?: string;
   /** Restore mode: allow the users table (PB imports leave it out). */
   include_users?: boolean;
+  /** Restore mode: replace existing rows atomically instead of requiring an empty DB. */
+  replace?: boolean;
 }
 
 export interface BeginImportResult {
@@ -246,7 +248,8 @@ export class LedgerDO extends DurableObject<Env> {
   }
 
   beginImport(input: BeginImportInput = {}): BeginImportResult {
-    if (!this.isEmpty()) {
+    const replace = input.replace === true;
+    if (!replace && !this.isEmpty()) {
       return {
         ok: false,
         code: "not_empty",
@@ -260,9 +263,11 @@ export class LedgerDO extends DurableObject<Env> {
       this.ctx.storage.sql.exec("DELETE FROM _import_rows");
       this.ctx.storage.sql.exec("DELETE FROM _import_meta");
       this.ctx.storage.sql.exec(
-        "INSERT INTO _import_meta (key, value) VALUES ('open', '1'), ('source', ?), ('include_users', ?)",
+        `INSERT INTO _import_meta (key, value) VALUES
+           ('open', '1'), ('source', ?), ('include_users', ?), ('replace', ?)`,
         source,
         includeUsers ? "1" : "0",
+        replace ? "1" : "0",
       );
     });
     return { ok: true, source, tables: this.tableCounts() };
@@ -324,8 +329,14 @@ export class LedgerDO extends DurableObject<Env> {
 
     const inserted: Record<string, number> = {};
     const includeUsers = this.meta("include_users") === "1";
+    const replace = this.meta("replace") === "1";
     try {
       this.ctx.storage.transactionSync(() => {
+        if (replace) {
+          for (const table of PUBLIC_TABLES) {
+            this.ctx.storage.sql.exec(`DELETE FROM ${quoteIdent(table)}`);
+          }
+        }
         for (const { table_name: table, count } of staged) {
           if (
             !(IMPORT_TABLES as readonly string[]).includes(table) &&
@@ -653,7 +664,7 @@ export class LedgerDO extends DurableObject<Env> {
     return { ok: true };
   }
 
-  async runMaintenance(prune = true): Promise<{
+  async runMaintenance(prune = true, label?: string): Promise<{
     pruned_logs: number;
     export_key: string | null;
     export_bytes: number;
@@ -701,7 +712,9 @@ export class LedgerDO extends DurableObject<Env> {
     let exportKey: string | null = null;
     if (this.env.BACKUPS) {
       const prefix = this.env.BACKUP_PREFIX ?? "local";
-      exportKey = `backups/${prefix}/${new Date().toISOString().slice(0, 10)}.ndjson`;
+      const date = new Date().toISOString().slice(0, 10);
+      const safeLabel = label?.replaceAll(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
+      exportKey = `backups/${prefix}/${date}${safeLabel ? `-${safeLabel}` : ""}.ndjson`;
       await this.env.BACKUPS.put(exportKey, bytes, {
         httpMetadata: { contentType: "application/x-ndjson" },
         customMetadata: { format: "pocketledger-ndjson-v1" },

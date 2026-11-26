@@ -14,8 +14,11 @@ export const PB_URL = import.meta.env.VITE_PB_URL && import.meta.env.VITE_PB_URL
 
 export const pb = new PocketBase(PB_URL);
 
-/** Authenticated fetch against /api/custom/* routes */
-export const customFetch = async (path: string, options: RequestInit = {}): Promise<any> => {
+/** Authenticated raw fetch, for downloads and other non-JSON responses. */
+export const customFetchRaw = async (
+  path: string,
+  options: RequestInit = {},
+): Promise<Response> => {
   const res = await fetch(`${PB_URL}/api/custom${path}`, {
     ...options,
     headers: {
@@ -28,6 +31,12 @@ export const customFetch = async (path: string, options: RequestInit = {}): Prom
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message || 'Request failed');
   }
+  return res;
+};
+
+/** Authenticated JSON fetch against /api/custom/* routes */
+export const customFetch = async (path: string, options: RequestInit = {}): Promise<any> => {
+  const res = await customFetchRaw(path, options);
   if (res.status === 204) return null;
   const text = await res.text();
   try {

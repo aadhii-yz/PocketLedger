@@ -136,9 +136,10 @@ PB_URL=https://plstaging.yzlabs.dev npm run test:smoke
   - writes `backups/{production|staging}/YYYY-MM-DD.ndjson` to the `BACKUPS` R2 bucket
   - the export includes every table; file blobs are tagged as `$base64`
 - `POST /api/admin/maintenance` (IMPORT_TOKEN) runs prune + export on demand.
-- `POST /api/admin/export` (IMPORT_TOKEN) exports without pruning, for manual
-  backups. There is no admin UI button yet; call the endpoint or run the nightly
-  job.
+- `POST /api/admin/export` (IMPORT_TOKEN) exports without pruning.
+- Admin UI: `/admin/backups` lists R2 backups, creates a labeled manual backup,
+  downloads one, and restores it in place. Restore requires typing `RESTORE`,
+  creates a `pre-restore-*` safety backup first, and runs as one transaction.
 - `JWT_SECRET` and `IMPORT_TOKEN` are Worker secrets; `observability.enabled`
   turns on Workers Logs.
 - Custom domains are declared in `wrangler.jsonc`:
@@ -214,26 +215,25 @@ npm run deploy
 
 ### Restoring a nightly export
 
-The NDJSON export is restorable with `scripts/restore-export.mjs`. It includes
-`users` and their PBKDF2 hashes, so logins survive a full restore.
+NDJSON backups restore in two ways:
+
+- **Admin UI** (`/admin/backups`) restores in place. It requires `RESTORE`,
+  writes a `pre-restore-*` safety backup, stages the backup rows, then deletes
+  and reinserts every table in one transaction. A failure rolls back.
+- **`scripts/restore-export.mjs`** restores into a **fresh, empty** Worker/DO:
 
 ```bash
-# 1. Download an R2 object
 npx wrangler r2 object get \
   pocketledger-backups/backups/production/2026-11-27.ndjson \
   --remote --file /tmp/backup.ndjson
 
-# 2. Restore into a FRESH, EMPTY Worker/DO
 WORKER_URL=https://replacement-worker.example \
   IMPORT_TOKEN=... \
   node scripts/restore-export.mjs --file /tmp/backup.ndjson
 ```
 
-The server refuses a non-empty target. To recover production in place, use
-Cloudflare Durable Object SQLite PITR (30 days), or restore into a fresh DO and
-repoint the domain. This is the DO equivalent of dropping a SQLite file into
-`pb_data`: the file is different, but the result is a complete dataset and
-login set.
+Both include `users` and their PBKDF2 hashes, so logins survive. Manual/UI
+backups are labeled (`manual-*`, `pre-restore-*`); the nightly one is dated.
 
-PITR is the primary same-DO rollback path; the nightly NDJSON is the portable
-logical backup. Neither can recover writes made after the chosen point in time.
+PITR remains the primary same-DO time-travel path. Neither PITR nor an NDJSON
+restore can recover writes made after the chosen backup.

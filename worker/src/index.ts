@@ -1,7 +1,14 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { signToken, verifyPassword, verifyToken } from "./auth";
+import { assertBackupKey, backupPrefix, listBackups, parseBackup } from "./backup";
 import type { Env } from "./env";
-import { LedgerDO, type BeginImportInput, type RpcResult, type SeedAccount } from "./ledger-do";
+import {
+  LedgerDO,
+  PUBLIC_TABLES,
+  type BeginImportInput,
+  type RpcResult,
+  type SeedAccount,
+} from "./ledger-do";
 import type { CurrentUser } from "./domain/util";
 import type { RecordInput, RecordQuery, StoredFile } from "./records";
 
@@ -38,6 +45,10 @@ function response(body: unknown, status: number): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+function exportLabel(kind: "manual" | "pre-restore"): string {
+  return `${kind}-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`;
 }
 
 app.get("/api/health", (c) =>
@@ -154,7 +165,7 @@ app.post("/api/admin/maintenance", async (c) => {
 });
 
 app.post("/api/admin/export", async (c) => {
-  const result = await ledger(c.env).runMaintenance(false);
+  const result = await ledger(c.env).runMaintenance(false, exportLabel("manual"));
   return c.json(result);
 });
 
@@ -269,6 +280,95 @@ async function customRoute(
 }
 
 app.use("/api/custom/*", requireAuth);
+
+app.get("/api/custom/backups", requireRole("admin"), async (c) => {
+  try {
+    return c.json({ prefix: backupPrefix(c.env), backups: await listBackups(c.env) });
+  } catch (err) {
+    return c.json({ message: err instanceof Error ? err.message : "failed to list backups" }, 503);
+  }
+});
+
+app.post("/api/custom/backups", requireRole("admin"), async (c) => {
+  if (!c.env.BACKUPS) return c.json({ message: "backup bucket is not configured" }, 503);
+  const result = await ledger(c.env).runMaintenance(false, exportLabel("manual"));
+  if (!result.export_key) return c.json({ message: "backup was not written" }, 500);
+  return c.json(result);
+});
+
+app.get("/api/custom/backups/download", requireRole("admin"), async (c) => {
+  const key = c.req.query("key") ?? "";
+  try {
+    assertBackupKey(c.env, key);
+    if (!c.env.BACKUPS) return c.json({ message: "backup bucket is not configured" }, 503);
+    const object = await c.env.BACKUPS.get(key);
+    if (!object) return c.json({ message: "backup not found" }, 404);
+    const filename = key.slice(backupPrefix(c.env).length).replaceAll(/[^A-Za-z0-9._-]/g, "_");
+    return new Response(object.body, {
+      headers: {
+        "content-type": "application/x-ndjson",
+        "content-length": String(object.size),
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "no-store",
+      },
+    });
+  } catch (err) {
+    return c.json({ message: err instanceof Error ? err.message : "invalid backup" }, 400);
+  }
+});
+
+app.post("/api/custom/backups/restore", requireRole("admin"), async (c) => {
+  const body = await jsonBody(c);
+  if (!body || typeof body.key !== "string" || body.confirm !== "RESTORE") {
+    return c.json({ message: 'key and confirm: "RESTORE" are required' }, 400);
+  }
+  if (!c.env.BACKUPS) return c.json({ message: "backup bucket is not configured" }, 503);
+
+  try {
+    const key = assertBackupKey(c.env, body.key);
+    const object = await c.env.BACKUPS.get(key);
+    if (!object) return c.json({ message: "backup not found" }, 404);
+    if (object.size > 25_000_000) return c.json({ message: "backup is too large to restore" }, 413);
+
+    const parsed = parseBackup(await object.text());
+    if ((parsed.rowsByTable.get("users")?.length ?? 0) === 0) {
+      throw new Error("backup has no users; refusing to restore without a login");
+    }
+
+    const safety = await ledger(c.env).runMaintenance(false, exportLabel("pre-restore"));
+    const started = await ledger(c.env).beginImport({
+      source: `r2:${key}`,
+      include_users: true,
+      replace: true,
+    });
+    if (!started.ok) return c.json(started, 409);
+
+    try {
+      for (const table of PUBLIC_TABLES) {
+        const rows = parsed.rowsByTable.get(table) ?? [];
+        for (let i = 0; i < rows.length; i += 500) {
+          const staged = await ledger(c.env).stageImportChunk(table, rows.slice(i, i + 500));
+          if (!staged.ok) throw new Error(staged.error ?? `failed to stage ${table}`);
+        }
+      }
+      const committed = await ledger(c.env).importSnapshot();
+      if (!committed.ok) {
+        await ledger(c.env).abortImport();
+        return c.json(committed, 422);
+      }
+      return c.json({
+        ok: true,
+        restored: committed.inserted,
+        safety_export_key: safety.export_key,
+      });
+    } catch (err) {
+      await ledger(c.env).abortImport();
+      throw err;
+    }
+  } catch (err) {
+    return c.json({ message: err instanceof Error ? err.message : "restore failed" }, 422);
+  }
+});
 
 app.get("/api/custom/barcode/:productId", async (c) => {
   const result = (await ledger(c.env).custom(

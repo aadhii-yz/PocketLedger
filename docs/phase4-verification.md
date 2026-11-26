@@ -44,6 +44,10 @@ Production domain for cutover: `https://mygarments.yzlabs.dev`.
 - Restore verified with `restore-export.mjs`: a 2,006,259-byte rehearsal export
   restored into a fresh local DO with `RESTORE PASS`, 4 users, 875 bills; login
   with a restored user succeeded and `created_by` expanded.
+- Admin `/admin/backups` verified in the local browser: lists backups, creates
+  a labeled manual backup, downloads it, and restores in place with typed
+  `RESTORE`; the restore wrote a safety backup and returned the expected
+  user/bill counts.
 - PITR remains the primary same-DO rollback path; NDJSON is the portable
   logical restore path.
 
