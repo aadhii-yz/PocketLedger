@@ -135,7 +135,10 @@ PB_URL=https://plstaging.yzlabs.dev npm run test:smoke
   - deletes `system_logs` older than 90 days
   - writes `backups/{production|staging}/YYYY-MM-DD.ndjson` to the `BACKUPS` R2 bucket
   - the export includes every table; file blobs are tagged as `$base64`
-- `POST /api/admin/maintenance` (IMPORT_TOKEN) runs the same job for testing.
+- `POST /api/admin/maintenance` (IMPORT_TOKEN) runs prune + export on demand.
+- `POST /api/admin/export` (IMPORT_TOKEN) exports without pruning, for manual
+  backups. There is no admin UI button yet; call the endpoint or run the nightly
+  job.
 - `JWT_SECRET` and `IMPORT_TOKEN` are Worker secrets; `observability.enabled`
   turns on Workers Logs.
 - Custom domains are declared in `wrangler.jsonc`:
@@ -209,6 +212,28 @@ npm run deploy:rehearsal
 npm run deploy
 ```
 
-The nightly export is a JSONL copy, not a PocketBase restore archive. Restore
-with `scripts/import-snapshot.mjs` only after converting it back to the SQLite
-shape, or keep the SQLite PITR window as the primary recovery path.
+### Restoring a nightly export
+
+The NDJSON export is restorable with `scripts/restore-export.mjs`. It includes
+`users` and their PBKDF2 hashes, so logins survive a full restore.
+
+```bash
+# 1. Download an R2 object
+npx wrangler r2 object get \
+  pocketledger-backups/backups/production/2026-11-27.ndjson \
+  --remote --file /tmp/backup.ndjson
+
+# 2. Restore into a FRESH, EMPTY Worker/DO
+WORKER_URL=https://replacement-worker.example \
+  IMPORT_TOKEN=... \
+  node scripts/restore-export.mjs --file /tmp/backup.ndjson
+```
+
+The server refuses a non-empty target. To recover production in place, use
+Cloudflare Durable Object SQLite PITR (30 days), or restore into a fresh DO and
+repoint the domain. This is the DO equivalent of dropping a SQLite file into
+`pb_data`: the file is different, but the result is a complete dataset and
+login set.
+
+PITR is the primary same-DO rollback path; the nightly NDJSON is the portable
+logical backup. Neither can recover writes made after the chosen point in time.

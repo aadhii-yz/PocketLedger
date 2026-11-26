@@ -14,6 +14,7 @@
     "dev:rehearsal": "bash scripts/start-local.sh --env rehearsal",
     "typecheck": "tsc --noEmit",
     "import:snapshot": "node scripts/import-snapshot.mjs",
+    "restore:export": "node scripts/restore-export.mjs",
     "reconcile": "node scripts/import-snapshot.mjs --reconcile-only",
     "deploy": "wrangler deploy",
     "deploy:staging": "wrangler deploy --env staging",

@@ -72,6 +72,8 @@ type Cell = string | number | ArrayBuffer | null;
 
 export interface BeginImportInput {
   source?: string;
+  /** Restore mode: allow the users table (PB imports leave it out). */
+  include_users?: boolean;
 }
 
 export interface BeginImportResult {
@@ -253,12 +255,14 @@ export class LedgerDO extends DurableObject<Env> {
       };
     }
     const source = input.source?.slice(0, 200) ?? "unknown";
+    const includeUsers = input.include_users === true;
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec("DELETE FROM _import_rows");
       this.ctx.storage.sql.exec("DELETE FROM _import_meta");
       this.ctx.storage.sql.exec(
-        "INSERT INTO _import_meta (key, value) VALUES ('open', '1'), ('source', ?)",
+        "INSERT INTO _import_meta (key, value) VALUES ('open', '1'), ('source', ?), ('include_users', ?)",
         source,
+        includeUsers ? "1" : "0",
       );
     });
     return { ok: true, source, tables: this.tableCounts() };
@@ -268,7 +272,10 @@ export class LedgerDO extends DurableObject<Env> {
     if (this.meta("open") !== "1") {
       return { ok: false, code: "no_import", error: "no import in progress" };
     }
-    if (!(IMPORT_TABLES as readonly string[]).includes(table)) {
+    const importable =
+      (IMPORT_TABLES as readonly string[]).includes(table) ||
+      (table === "users" && this.meta("include_users") === "1");
+    if (!importable) {
       return { ok: false, code: "bad_request", error: `table is not importable: ${table}` };
     }
     if (!Array.isArray(rows) || rows.length > 2000) {
@@ -316,10 +323,14 @@ export class LedgerDO extends DurableObject<Env> {
     }
 
     const inserted: Record<string, number> = {};
+    const includeUsers = this.meta("include_users") === "1";
     try {
       this.ctx.storage.transactionSync(() => {
         for (const { table_name: table, count } of staged) {
-          if (!(IMPORT_TABLES as readonly string[]).includes(table)) {
+          if (
+            !(IMPORT_TABLES as readonly string[]).includes(table) &&
+            !(table === "users" && includeUsers)
+          ) {
             throw new Error(`table is not importable: ${table}`);
           }
           if (this.count(table as PublicTable) !== 0) {
@@ -642,18 +653,20 @@ export class LedgerDO extends DurableObject<Env> {
     return { ok: true };
   }
 
-  async runMaintenance(): Promise<{
+  async runMaintenance(prune = true): Promise<{
     pruned_logs: number;
     export_key: string | null;
     export_bytes: number;
     tables: Record<string, number>;
   }> {
     const sql = this.ctx.storage.sql;
-    const pruned = this.ctx.storage.transactionSync(() => {
-      sql.exec("DELETE FROM system_logs WHERE created < datetime('now', '-90 days')");
-      const row = sql.exec<{ c: number }>("SELECT changes() AS c").one();
-      return Number(row.c);
-    });
+    const pruned = prune
+      ? this.ctx.storage.transactionSync(() => {
+          sql.exec("DELETE FROM system_logs WHERE created < datetime('now', '-90 days')");
+          const row = sql.exec<{ c: number }>("SELECT changes() AS c").one();
+          return Number(row.c);
+        })
+      : 0;
 
     const tables: Record<string, number> = {};
     const lines: string[] = [

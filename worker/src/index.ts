@@ -153,6 +153,11 @@ app.post("/api/admin/maintenance", async (c) => {
   return c.json(result);
 });
 
+app.post("/api/admin/export", async (c) => {
+  const result = await ledger(c.env).runMaintenance(false);
+  return c.json(result);
+});
+
 app.post("/api/admin/seed-users", async (c) => {
   const body = await jsonBody(c);
   if (!body || !Array.isArray(body.accounts)) {

@@ -39,8 +39,13 @@ Production domain for cutover: `https://mygarments.yzlabs.dev`.
   locally: `outcome: ok`.
 - Production and staging use separate keys (`backups/production/…` and
   `backups/staging/…`) so they cannot overwrite each other.
-- The export is JSONL, not a PocketBase restore archive; SQLite PITR remains
-  the primary restore path.
+- `POST /api/admin/export` added for manual backups without pruning; verified
+  `pruned_logs: 0`.
+- Restore verified with `restore-export.mjs`: a 2,006,259-byte rehearsal export
+  restored into a fresh local DO with `RESTORE PASS`, 4 users, 875 bills; login
+  with a restored user succeeded and `created_by` expanded.
+- PITR remains the primary same-DO rollback path; NDJSON is the portable
+  logical restore path.
 
 ## Secrets and observability (WP-4.4)
 
