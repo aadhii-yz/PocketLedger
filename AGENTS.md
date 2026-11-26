@@ -131,7 +131,7 @@ Stock is keyed by `(product, location)`; uniqueness is now enforced by the DB in
 | `companion_app/lib/` | Flutter app: `screens/` (web, settings, wifi wizard), `services/` (discovery, connections, TSPL, ESC/POS, print server, update, wifi switcher) |
 | `docs-site/src/content/docs/` | 17 Starlight docs pages (installation, user-guide, printers, troubleshooting) |
 | `docs/` | Companion-app setup guides (linux, windows, printers) |
-| `.github/workflows/` | 3 manual/push workflows: `release.yml` (backend), `build-companion.yml`, `docs.yml` |
+| `.github/workflows/` | 4 workflows: `release.yml` (Go backend), `build-companion.yml`, `docs.yml`, `deploy-worker.yml` (Cloudflare) |
 | `temp/` | Scratch notes/backups — not part of the product |
 | `printer_ui/` | Reference label-printer firmware web UI (gitignored) |
 
@@ -155,7 +155,7 @@ Full-stack dev: `make dev-frontend` alongside a pre-built backend (`make backend
 ### Frontend only
 
 ```bash
-cd frontend && npm run check       # svelte-check + tsc — the repo's only automated QA gate
+cd frontend && npm run check       # svelte-check + tsc — frontend's automated QA gate
 cd frontend && npm run check:watch
 cd frontend && npm run build
 ```
@@ -239,12 +239,66 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 - **Package manager**: **npm only** (committed lockfiles; no bun/yarn/pnpm). `frontend/.npmrc` sets `legacy-peer-deps=true` (Vite 8 peer deps) and `engine-strict=true`. `package.json` `overrides` patch CVEs in transitive deps (`serialize-javascript`, `brace-expansion`, `dompurify`, `fast-uri`, `glob`, `minimatch`, `source-map-js`) — add new deps with these constraints in mind.
 - **Flutter**: `stable` channel, SDK `>=3.3.0 <4.0.0`; `pubspec.lock` committed (CI caches keyed on it).
 - **Frontend stack**: Svelte 5.59, SvelteKit 3.4, Vite 8.3, Tailwind v4 (theme in `src/styles/theme.css`), zod 4, pocketbase client, chart.js + svelte-chartjs, lucide-svelte, date-fns, qz-tray (lazy), @zxing/browser + @zxing/library (both installed explicitly — npm won't auto-install the peer dep), canvas-confetti, clsx, tailwind-merge.
-- **CI**: all three workflows are build/deploy-only; companion builds are manual `workflow_dispatch`.
+- **CI**: workflows are build/deploy-only; `deploy-worker.yml` also runs frontend `npm run check`/build and Worker `npm run typecheck` before deploying. Companion builds are manual `workflow_dispatch`. No contract suite runs in CI.
 - **Camera barcode scanning** (`BarcodeScanner.svelte`) needs HTTPS or `localhost`; `@zxing/browser` is iOS-only fallback (Android uses native `BarcodeDetector`).
 
 ## Testing & QA
 
-- **There are no automated tests.** Zero Go `_test.go` files, no vitest/jest/playwright, no test scripts, no CI test steps, no coverage tooling. The only test file in the repo is `companion_app/test/widget_test.dart` — a stale Flutter template counter test that does **not** run against current `lib/` (it would fail) and is never executed.
-- **De-facto QA gates**: `cd frontend && npm run check` (svelte-check/tsc, strict) is the only wired automated check; `cd frontend && npm run build` catches prerender/dynamic-route breakage; `cd backend && go build ./...` + `go vet ./...` for the backend; `flutter analyze` for the companion app.
-- **Behavioral verification is manual**: `make run` and exercise the flow (billing → stock deduction, transfers, printing via companion). Don't assume CI will catch regressions.
-- If you add tests (none exist to extend): backend services/handlers are unit-testable with a temp/in-memory PocketBase app (do **not** touch `backend/pb_data/`); the companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written (real discovery, HTTP server, timers in `initState`).
+- **Two backends, one contract.** The Go backend is the reference; `worker/` is the Cloudflare rewrite. The parity tests live in `worker/test/` and are the only real automated suite. There are zero Go `_test.go` files. `companion_app/test/widget_test.dart` is a stale Flutter template counter test that does **not** run against current `lib/`.
+- **Contract suite** (`worker/test/contract`, 117 tests) drives any PocketBase-compatible HTTP endpoint via `PB_URL`: every custom route, collection rule, auth flow, file upload, barcode, stats query, and error envelope. It is mutating and must run against a disposable **local Worker** fixture, not staging or production.
+- **Phase 2 suite** (`worker/test/phase2`, 21 tests) covers the rewritten custom handlers, role matrix, transaction rollbacks, refund math, and concurrent last-unit billing. Run it against the same local fixture.
+
+### Local Worker fixture
+
+Stop any running local Worker first, then:
+
+```bash
+cd worker
+bash scripts/reset-local.sh
+
+# Terminal 1 — local Worker + Durable Object on :8787
+npm run dev
+
+# Terminal 2 — import the sanitized snapshot, seed accounts, run tests
+node scripts/import-snapshot.mjs --url http://127.0.0.1:8787 --token local-import-token
+WORKER_URL=http://127.0.0.1:8787 IMPORT_TOKEN=local-import-token node scripts/seed-users.mjs
+PB_URL=http://127.0.0.1:8787 npm run test:contract
+PHASE2_URL=http://127.0.0.1:8787 npm run test:phase2
+```
+
+- `scripts/reset-local.sh` deletes `temp/phase1/wrangler`; it does not touch `backend/pb_data/`.
+- The local Worker uses `workerd` and a local SQLite-backed Durable Object, so it exercises the same code and SQL as Cloudflare. It does not enforce Cloudflare's row-read/write limits or exercise real bindings.
+- `scripts/seed-users.mjs` also creates `Test Shop Two`, which the cross-shop contract tests require.
+- The contract suite defaults to `http://127.0.0.1:18090` when `PB_URL` is unset. That is the **Go reference**, used only to validate the suite/goldens: `npm run reference:start`, then `npm run test:contract`.
+- The Phase 2 suite uses `PHASE2_URL` and defaults to `http://127.0.0.1:8787`.
+- Change goldens only for a deliberate contract change: `UPDATE_GOLDEN=1 npm run test:contract:update`. Goldens live in `worker/test/contract/golden/`; inspect them for customer data before committing.
+
+### Staging vs production
+
+| Test / check | Where | Notes |
+|---|---|---|
+| Contract suite (117) | Local Worker | Functional parity; resettable data; no Cloudflare row budget |
+| Phase 2 suite (21) | Local Worker | Same fixture |
+| Contract against Go reference | Local Go/PocketBase `:18090` | Golden verification only |
+| Read-only smoke | Staging | Login each role, list products/stock/bills, dashboard, print settings/logo, barcode PNG |
+| Maintenance/R2 check | Staging | `POST /api/admin/maintenance`; verify the R2 key and export size |
+| Assets/SPA/PWA/device | Staging | HTTPS, deep links, service worker, camera, companion prints, QZ Tray |
+| Full contract suite | **Never production** | Mutates data and can exhaust the account's DO limits |
+| Full contract suite on staging | Exception, not routine | Use only a disposable fixture; it consumes the account-wide DO row-read budget |
+
+No contract test requires staging. Staging is only for deployment-level and browser/device checks.
+
+- **Do not run the full contract suite against staging as routine CI.** It creates records, performs full-table count/dashboard scans, and can exhaust the account-wide 5M/day Durable Objects free-tier row-read limit; a full staging run has done so here. That limit is **account-wide**, so staging test load can block production DO requests on the same account.
+- Staging is for deployment acceptance, not functional parity: real TLS/domain, Workers Assets, encrypted secrets and bindings, real R2/cron, platform limits, cold starts, PWA/browser behaviour, and device printing. The contract suite cannot verify any of those.
+- Production is never a test target. Do not run mutating tests or full-table reports against it during cutover or store hours.
+- If the account remains on Workers Free, keep staging on a **separate account**; upgrading to Workers Paid removes the daily cliff but does not make routine full-suite staging runs necessary.
+
+### Other QA gates
+
+- `cd frontend && npm run check` (svelte-check/tsc, strict) and `npm run build` (catches prerender/dynamic-route breakage).
+- `cd backend && go build ./...` + `go vet ./...`.
+- `cd worker && npm run typecheck`; `npx wrangler deploy --dry-run` validates bundle/bindings.
+- `cd companion_app && flutter analyze`.
+- **CI is build/deploy-only.** `.github/workflows/deploy-worker.yml` runs frontend check/build and Worker typecheck before `wrangler deploy`; it does not run the contract suite. Run the local fixture before deploying.
+- **UI and printing remain manual**: `make run` plus a real browser/companion device for billing → stock deduction, transfers, receipt/label printing, camera scanning, and PWA updates.
+- If adding tests: backend services/handlers can use a temp/in-memory PocketBase app (never `backend/pb_data/`); the companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written (real discovery, HTTP server, timers in `initState`).
