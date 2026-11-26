@@ -218,8 +218,9 @@ npm run deploy
 NDJSON backups restore in two ways:
 
 - **Admin UI** (`/admin/backups`) restores in place. It requires `RESTORE`,
-  writes a `pre-restore-*` safety backup, stages the backup rows, then deletes
-  and reinserts every table in one transaction. A failure rolls back.
+  writes a `pre-restore-*` safety backup, blocks new writes during staging,
+  then deletes and reinserts every table in one transaction. A failure rolls
+  back; reads stay available.
 - **`scripts/restore-export.mjs`** restores into a **fresh, empty** Worker/DO:
 
 ```bash

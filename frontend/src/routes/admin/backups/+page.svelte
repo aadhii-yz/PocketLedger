@@ -271,7 +271,8 @@
           <h3 class="font-semibold">Restore this backup?</h3>
           <p class="text-sm text-muted-foreground mt-1">
             This replaces all current data, including users and password hashes.
-            Writes made after this backup will be lost.
+            Writes made after this backup will be lost. New writes are blocked
+            while the restore runs.
           </p>
         </div>
         <button

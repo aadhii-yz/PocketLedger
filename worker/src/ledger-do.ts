@@ -50,6 +50,23 @@ type PublicTable = (typeof PUBLIC_TABLES)[number];
 
 const IMPORT_TABLES = PUBLIC_TABLES.filter((t) => t !== "users");
 
+/** Custom operations safe to serve while a restore lock is active. */
+const READ_OPERATIONS: Record<string, true> = {
+  "stock.alerts": true,
+  "stock.movements": true,
+  "batches.list": true,
+  "batches.next": true,
+  "batches.detail": true,
+  "vendors.list": true,
+  "transfers.list": true,
+  "transfers.get": true,
+  "stats.dashboard": true,
+  "users.list": true,
+  "logs.list": true,
+  "locations.list": true,
+  "barcode.get": true,
+};
+
 const BOOLEAN_COLUMNS: Record<string, string[]> = {
   locations: ["is_active"],
   users: ["is_active"],
@@ -247,6 +264,26 @@ export class LedgerDO extends DurableObject<Env> {
     return rows[0]?.value;
   }
 
+  private restoreInProgress(): boolean {
+    if (this.meta("replace") !== "1" || this.meta("open") !== "1") return false;
+    const started = Date.parse(this.meta("replace_started") ?? "");
+    if (Number.isFinite(started) && Date.now() - started > 10 * 60 * 1000) {
+      this.ctx.storage.transactionSync(() => {
+        this.ctx.storage.sql.exec(
+          "DELETE FROM _import_meta WHERE key IN ('open', 'replace', 'replace_started')",
+        );
+      });
+      return false;
+    }
+    return true;
+  }
+
+  private assertWritable(): void {
+    if (this.restoreInProgress()) {
+      throw new PbError(503, "database restore in progress; try again shortly");
+    }
+  }
+
   beginImport(input: BeginImportInput = {}): BeginImportResult {
     const replace = input.replace === true;
     if (!replace && !this.isEmpty()) {
@@ -264,10 +301,12 @@ export class LedgerDO extends DurableObject<Env> {
       this.ctx.storage.sql.exec("DELETE FROM _import_meta");
       this.ctx.storage.sql.exec(
         `INSERT INTO _import_meta (key, value) VALUES
-           ('open', '1'), ('source', ?), ('include_users', ?), ('replace', ?)`,
+           ('open', '1'), ('source', ?), ('include_users', ?), ('replace', ?),
+           ('replace_started', ?)`,
         source,
         includeUsers ? "1" : "0",
         replace ? "1" : "0",
+        replace ? new Date().toISOString() : "",
       );
     });
     return { ok: true, source, tables: this.tableCounts() };
@@ -422,6 +461,7 @@ export class LedgerDO extends DurableObject<Env> {
 
   async custom(operation: string, payload: Record<string, unknown>, user: CurrentUser): Promise<RpcResult> {
     try {
+      if (!READ_OPERATIONS[operation]) this.assertWritable();
       const execute = () => runOperation(this.ctx.storage.sql, operation, payload, user);
       const data = TRANSACTIONAL_OPERATIONS[operation]
         ? this.ctx.storage.transactionSync(execute)
@@ -430,6 +470,9 @@ export class LedgerDO extends DurableObject<Env> {
     } catch (err) {
       if (err instanceof DomainError) {
         return { ok: false, status: err.status, message: err.message };
+      }
+      if (err instanceof PbError) {
+        return { ok: false, status: err.status, message: err.message, body: err.body };
       }
       return {
         ok: false,
@@ -468,6 +511,7 @@ export class LedgerDO extends DurableObject<Env> {
 
   async createRecord(collection: string, input: RecordInput, user: CurrentUser | null): Promise<RpcResult> {
     try {
+      this.assertWritable();
       const passwordHash = await this.passwordHashFor(collection, input);
       const data = this.ctx.storage.transactionSync(() =>
         createRecordRow(this.ctx.storage.sql, collection, input, user, passwordHash),
@@ -488,6 +532,7 @@ export class LedgerDO extends DurableObject<Env> {
     user: CurrentUser | null,
   ): Promise<RpcResult> {
     try {
+      this.assertWritable();
       const passwordHash = await this.passwordHashFor(collection, input);
       const data = this.ctx.storage.transactionSync(() =>
         updateRecordRow(this.ctx.storage.sql, collection, id, input, user, passwordHash),
@@ -503,6 +548,7 @@ export class LedgerDO extends DurableObject<Env> {
 
   deleteRecord(collection: string, id: string, user: CurrentUser | null): RpcResult {
     try {
+      this.assertWritable();
       this.ctx.storage.transactionSync(() =>
         deleteRecordRow(this.ctx.storage.sql, collection, id, user),
       );
