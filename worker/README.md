@@ -115,6 +115,9 @@ The table metadata lives in `src/pb-schema.ts`; add fields there and in
 ```bash
 # full Phase 0 contract suite against the local Worker (fixture DB + users seeded)
 PB_URL=http://127.0.0.1:8787 npm run test:contract
+
+# read-only cutover smoke (safe for staging; no creates/updates/deletes)
+PB_URL=https://pocketledger-staging.example.workers.dev npm run test:smoke
 ```
 
 `scripts/seed-users.mjs` also creates the fixture's `Test Shop Two` and assigns

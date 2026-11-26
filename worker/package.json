@@ -6,6 +6,7 @@
   "scripts": {
     "test:contract": "vitest run --config vitest.contract.config.ts",
     "test:contract:update": "UPDATE_GOLDEN=1 vitest run --config vitest.contract.config.ts",
+    "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "extract:usage": "node scripts/extract-pb-usage.mjs",
     "reference:start": "bash scripts/start-reference.sh",
     "dev": "bash scripts/start-local.sh",

@@ -264,6 +264,9 @@ node scripts/import-snapshot.mjs --url http://127.0.0.1:8787 --token local-impor
 WORKER_URL=http://127.0.0.1:8787 IMPORT_TOKEN=local-import-token node scripts/seed-users.mjs
 PB_URL=http://127.0.0.1:8787 npm run test:contract
 PHASE2_URL=http://127.0.0.1:8787 npm run test:phase2
+
+# Optional read-only check (also the cutover smoke):
+PB_URL=http://127.0.0.1:8787 npm run test:smoke
 ```
 
 - `scripts/reset-local.sh` deletes `temp/phase1/wrangler`; it does not touch `backend/pb_data/`.
@@ -280,7 +283,7 @@ PHASE2_URL=http://127.0.0.1:8787 npm run test:phase2
 | Contract suite (117) | Local Worker | Functional parity; resettable data; no Cloudflare row budget |
 | Phase 2 suite (21) | Local Worker | Same fixture |
 | Contract against Go reference | Local Go/PocketBase `:18090` | Golden verification only |
-| Read-only smoke | Staging | Login each role, list products/stock/bills, dashboard, print settings/logo, barcode PNG |
+| Read-only smoke (6 tests) | Staging | `PB_URL=https://… npm run test:smoke`; login each role, lists, dashboard, print settings/logo, barcode PNG; no writes |
 | Maintenance/R2 check | Staging | `POST /api/admin/maintenance`; verify the R2 key and export size |
 | Assets/SPA/PWA/device | Staging | HTTPS, deep links, service worker, camera, companion prints, QZ Tray |
 | Full contract suite | **Never production** | Mutates data and can exhaust the account's DO limits |
