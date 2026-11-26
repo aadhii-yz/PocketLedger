@@ -123,7 +123,7 @@ app.post("/api/admin/import/begin", async (c) => {
   }
   const result = await ledger(c.env).beginImport(input);
   if (result.ok) return c.json(result);
-  return c.json(result, result.code === "not_empty" ? 409 : 400);
+  return c.json(result, result.code === "not_empty" || result.code === "conflict" ? 409 : 400);
 });
 
 app.post("/api/admin/import/chunk", async (c) => {

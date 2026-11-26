@@ -285,6 +285,11 @@ export class LedgerDO extends DurableObject<Env> {
   }
 
   beginImport(input: BeginImportInput = {}): BeginImportResult {
+    if (this.meta("open") === "1") {
+      if (this.restoreInProgress() || this.meta("open") === "1") {
+        return { ok: false, code: "conflict", error: "an import or restore is already in progress" };
+      }
+    }
     const replace = input.replace === true;
     if (!replace && !this.isEmpty()) {
       return {
