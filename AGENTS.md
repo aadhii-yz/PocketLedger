@@ -284,6 +284,7 @@ PB_URL=http://127.0.0.1:8787 npm run test:smoke
 | Phase 2 suite (21) | Local Worker | Same fixture |
 | Contract against Go reference | Local Go/PocketBase `:18090` | Golden verification only |
 | Read-only smoke (6 tests) | Staging | `PB_URL=https://… npm run test:smoke`; login each role, lists, dashboard, print settings/logo, barcode PNG; no writes |
+| Final snapshot rehearsal | Rehearsal Worker | Import snapshot, seed test users, reconcile, then `PB_URL=… npm run test:smoke` |
 | Maintenance/R2 check | Staging | `POST /api/admin/maintenance`; verify the R2 key and export size |
 | Assets/SPA/PWA/device | Staging | HTTPS, deep links, service worker, camera, companion prints, QZ Tray |
 | Full contract suite | **Never production** | Mutates data and can exhaust the account's DO limits |
@@ -302,6 +303,6 @@ No contract test requires staging. Staging is only for deployment-level and brow
 - `cd backend && go build ./...` + `go vet ./...`.
 - `cd worker && npm run typecheck`; `npx wrangler deploy --dry-run` validates bundle/bindings.
 - `cd companion_app && flutter analyze`.
-- **Worker deploys are manual** from `worker/` after frontend check/build and Worker typecheck: `npm run deploy:staging` (`plstaging.yzlabs.dev`) or `npm run deploy` (`mygarments.yzlabs.dev`). There is no GitHub–Cloudflare integration and no deploy workflow.
+- **Worker deploys are manual** from `worker/` after frontend check/build and Worker typecheck: `npm run deploy:staging` (`plstaging.yzlabs.dev`), `npm run deploy:rehearsal` (`pocketledger-rehearsal.adithyaselvam1102.workers.dev`, empty DO for the final snapshot), or `npm run deploy` (`mygarments.yzlabs.dev`). There is no GitHub–Cloudflare integration and no deploy workflow.
 - **UI and printing remain manual**: `make run` plus a real browser/companion device for billing → stock deduction, transfers, receipt/label printing, camera scanning, and PWA updates.
 - If adding tests: backend services/handlers can use a temp/in-memory PocketBase app (never `backend/pb_data/`); the companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written (real discovery, HTTP server, timers in `initState`).

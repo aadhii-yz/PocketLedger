@@ -58,6 +58,8 @@ manually with a logged-in Wrangler after the frontend check/build
 - Staging: `plstaging.yzlabs.dev` → `npm run deploy:staging`
 - Production: `mygarments.yzlabs.dev` → `npm run deploy`
 - Both custom domains are declared in `worker/wrangler.jsonc`.
+- Rehearsal: `pocketledger-rehearsal.adithyaselvam1102.workers.dev` — empty
+  Worker/DO for the final snapshot, no custom domain and no cron.
 - The earlier `deploy-worker.yml` workflow was removed.
 
 ## PWA and device test (WP-4.6)

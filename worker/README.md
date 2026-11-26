@@ -141,6 +141,24 @@ PB_URL=https://plstaging.yzlabs.dev npm run test:smoke
 - Custom domains are declared in `wrangler.jsonc`:
   staging `plstaging.yzlabs.dev`, production `mygarments.yzlabs.dev`.
   No GitHub–Cloudflare integration; deploy manually with a logged-in Wrangler.
+- `rehearsal` is a separate empty Worker/DO for the final snapshot:
+  `https://pocketledger-rehearsal.adithyaselvam1102.workers.dev`.
+  It has no custom domain and no cron. Staging is already populated and the
+  importer refuses a non-empty database, so use rehearsal for the final import.
+
+```bash
+# final snapshot: import into rehearsal, seed test users, then smoke it
+node scripts/import-snapshot.mjs \
+  --db /path/to/pb_data/data.db \
+  --url https://pocketledger-rehearsal.adithyaselvam1102.workers.dev \
+  --token "$IMPORT_TOKEN"
+WORKER_URL=https://pocketledger-rehearsal.adithyaselvam1102.workers.dev \
+  IMPORT_TOKEN="$IMPORT_TOKEN" node scripts/seed-users.mjs
+PB_URL=https://pocketledger-rehearsal.adithyaselvam1102.workers.dev npm run test:smoke
+```
+
+`seed-users.mjs` creates test accounts only; production needs real staff
+accounts created separately.
 
 ```bash
 # frontend must be built with VITE_PB_URL=/ first
@@ -148,6 +166,7 @@ cd ../frontend && npm run check && VITE_PB_URL=/ npm run build
 cd ../worker && npm run typecheck
 
 npm run deploy:staging
+npm run deploy:rehearsal
 # production after cutover
 npm run deploy
 ```
