@@ -191,8 +191,8 @@ Preconditions: Gates 0–4 green; Workers Paid active; `mygarments.yzlabs.dev` l
 
 1. Announce the window. Tell staff the app has a new address and everyone will have to log in once.
 2. Freeze PocketBase: stop the service (or block writes), then take the final DB snapshot, checksum it, store at least two copies (one offline), and upload one to R2. This is the only copy; do not delete the old disk until production is verified.
-3. Import into **production** (fresh DO), create the staff accounts, run the reconciliation report. Stop here if any line differs.
-4. Run `PB_URL=https://mygarments.yzlabs.dev npm run test:smoke` plus a human test: one bill, one receipt print, one label print, one stock entry.
+3. Import into **production** (fresh DO), create the staff accounts **with the source user ids** (`users-template.mjs` + `provision-users.mjs`), run the reconciliation report. Stop here if any line differs.
+4. Run `SMOKE_ACCOUNTS_FILE=../temp/production-smoke.json PB_URL=https://mygarments.yzlabs.dev npm run test:smoke` plus a human test: one bill, one receipt print, one label print, one stock entry. The file holds one real account per role; never seed test users in production.
 5. Switch the devices, one by one, using the device list: set the new URL in the companion app, re-open or re-install the PWA, log in, print one receipt and one label. Tick each device off. The old system is off and must never accept writes again.
 6. **No VPS rollback.** Keep the final snapshot and every R2 export immutable. If rollback is unavoidable, restore the final snapshot into a scratch DO (or the production DO via PITR) and re-enter any post-cutover sales; the owner decides. Do not restart the old system after new writes exist.
 7. Daily for the first week: check logs, check that the nightly export appeared in R2, spot-check totals against the outlet's own records.

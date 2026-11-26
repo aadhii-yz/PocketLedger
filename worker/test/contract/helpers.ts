@@ -17,6 +17,7 @@ import type {
 import { isErrorBody } from "./types";
 
 export const BASE_URL = process.env.PB_URL ?? "http://127.0.0.1:18090";
+export const TEST_ACCOUNTS = accounts;
 export type AccountKey = keyof typeof accounts;
 
 export interface Session {
@@ -46,8 +47,15 @@ export function uniqueBarcode(): string {
   return `9${String(Date.now()).slice(-6)}${String(runCounter).padStart(3, "0")}`;
 }
 
-export async function login(key: AccountKey): Promise<Session> {
-  const account = accounts[key];
+export interface AccountCredentials {
+  email: string;
+  password: string;
+}
+
+export async function loginAccount(
+  account: AccountCredentials,
+  key: AccountKey,
+): Promise<Session> {
   const pb = new PocketBase(BASE_URL);
   pb.autoCancellation(false);
   const auth = await pb.collection("users").authWithPassword<UserRecord>(
@@ -55,6 +63,10 @@ export async function login(key: AccountKey): Promise<Session> {
     account.password,
   );
   return { key, pb, token: pb.authStore.token, record: auth.record };
+}
+
+export async function login(key: AccountKey): Promise<Session> {
+  return loginAccount(accounts[key], key);
 }
 
 export async function loginAll(): Promise<Record<AccountKey, Session>> {

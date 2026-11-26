@@ -166,10 +166,14 @@ app.post("/api/admin/seed-users", async (c) => {
     const name = typeof account.name === "string" ? account.name : "";
     const role = typeof account.role === "string" ? account.role : "";
     const assignedShop = typeof account.assigned_shop === "string" ? account.assigned_shop : "";
+    const id = typeof account.id === "string" ? account.id.trim() : "";
     if (!email || !password || !name || !["admin", "manager", "pos", "stock_entry"].includes(role)) {
       return c.json({ message: "each account needs email, password, name and a valid role" }, 400);
     }
-    accounts.push({ email, password, name, role, assigned_shop: assignedShop });
+    if (id && !/^[a-z0-9]{15}$/.test(id)) {
+      return c.json({ message: `invalid user id: ${id}` }, 400);
+    }
+    accounts.push({ id: id || undefined, email, password, name, role, assigned_shop: assignedShop });
   }
   return c.json(await ledger(c.env).seedUsers(accounts));
 });

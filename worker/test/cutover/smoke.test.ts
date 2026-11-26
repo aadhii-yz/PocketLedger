@@ -1,12 +1,15 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   BASE_URL,
   binary,
   custom,
-  loginAll,
+  loginAccount,
   pngSize,
   rest,
-  type AccountKey,
+  TEST_ACCOUNTS,
+  type AccountCredentials,
   type Session,
 } from "../contract/helpers";
 import type {
@@ -33,15 +36,29 @@ interface Dashboard {
   payment_methods: unknown[];
 }
 
+type SmokeKey = "admin" | "manager" | "pos" | "stock";
+
+const accountSource: Record<string, AccountCredentials> = process.env.SMOKE_ACCOUNTS_FILE
+  ? JSON.parse(readFileSync(resolve(process.env.SMOKE_ACCOUNTS_FILE), "utf8"))
+  : TEST_ACCOUNTS;
+
 // Read-only: this suite must be safe to run against a freshly imported
 // production or staging fixture. It never creates, updates, or deletes data.
 describe("cutover smoke", () => {
-  let sessions: Record<AccountKey, Session>;
+  let sessions: Record<SmokeKey, Session>;
   let product: ProductRecord;
   let settings: PrintSettingsRecord;
 
   beforeAll(async () => {
-    sessions = await loginAll();
+    const keys: SmokeKey[] = ["admin", "manager", "pos", "stock"];
+    const entries = await Promise.all(
+      keys.map(async (key) => {
+        const account = accountSource[key];
+        if (!account) throw new Error(`smoke accounts file is missing ${key}`);
+        return [key, await loginAccount(account, key)] as const;
+      }),
+    );
+    sessions = Object.fromEntries(entries) as Record<SmokeKey, Session>;
 
     const products = await rest<ListResponse<ProductRecord>>(
       sessions.admin,

@@ -20,6 +20,8 @@
     "deploy:rehearsal": "wrangler deploy --env rehearsal",
     "verify:schema": "node scripts/verify-schema.mjs",
     "seed:users": "node scripts/seed-users.mjs",
+    "users:template": "node scripts/users-template.mjs",
+    "provision:users": "node scripts/provision-users.mjs",
     "test:phase2": "vitest run --config vitest.phase2.config.ts"
   },
   "devDependencies": {

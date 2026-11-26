@@ -160,6 +160,44 @@ PB_URL=https://pocketledger-rehearsal.adithyaselvam1102.workers.dev npm run test
 `seed-users.mjs` creates test accounts only; production needs real staff
 accounts created separately.
 
+### Production users
+
+The importer skips `users`, but imported rows keep the source `created_by`
+values. Create production users with the **same ids** as the snapshot, or POS
+historical bills become invisible (`billsOwn` filters on `created_by`) and
+`expand=created_by` returns nothing.
+
+```bash
+# 1. Generate ids/emails/roles from the snapshot (passwords left blank)
+node scripts/users-template.mjs \
+  --db /path/to/pb_data/data.db \
+  --out ../temp/production-users.json
+
+# 2. Fill each password (new password; never reuse the PB hash), then create
+WORKER_URL=https://mygarments.yzlabs.dev IMPORT_TOKEN="$IMPORT_TOKEN" \
+  node scripts/provision-users.mjs --file ../temp/production-users.json
+```
+
+`provision-users.mjs` refuses missing IDs, invalid roles, and POS accounts
+without `assigned_shop`. It does not create `Test Shop Two`.
+
+The smoke suite defaults to the test accounts. For production, point it at a
+local untracked file keyed by role:
+
+```json
+{
+  "admin":  { "email": "...", "password": "..." },
+  "manager":{ "email": "...", "password": "..." },
+  "pos":    { "email": "...", "password": "..." },
+  "stock":  { "email": "...", "password": "..." }
+}
+```
+
+```bash
+SMOKE_ACCOUNTS_FILE=../temp/production-smoke.json \
+  PB_URL=https://mygarments.yzlabs.dev npm run test:smoke
+```
+
 ```bash
 # frontend must be built with VITE_PB_URL=/ first
 cd ../frontend && npm run check && VITE_PB_URL=/ npm run build

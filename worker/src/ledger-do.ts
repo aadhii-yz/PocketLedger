@@ -122,6 +122,7 @@ export interface UserAuthRecord extends CurrentUser {
 }
 
 export interface SeedAccount {
+  id?: string;
   email: string;
   password: string;
   name: string;
@@ -567,7 +568,7 @@ export class LedgerDO extends DurableObject<Env> {
         );
         ids.push(existing.id);
       } else {
-        const id = newId();
+        const id = account.id ?? newId();
         this.ctx.storage.sql.exec(
           `INSERT INTO users (id, email, password, tokenKey, name, role, assigned_shop, verified, created, updated)
            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,

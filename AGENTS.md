@@ -292,6 +292,8 @@ PB_URL=http://127.0.0.1:8787 npm run test:smoke
 
 No contract test requires staging. Staging is only for deployment-level and browser/device checks.
 
+The importer skips `users`. Production accounts must reuse the snapshot's user IDs (`users-template.mjs` + `provision-users.mjs`) or `created_by` references dangle and POS historical bills disappear. `SMOKE_ACCOUNTS_FILE` supplies real role credentials to `test:smoke`; never seed test users in production.
+
 - **Do not run the full contract suite against staging as routine CI.** It creates records, performs full-table count/dashboard scans, and can exhaust the account-wide 5M/day Durable Objects free-tier row-read limit; a full staging run has done so here. That limit is **account-wide**, so staging test load can block production DO requests on the same account.
 - Staging is for deployment acceptance, not functional parity: real TLS/domain, Workers Assets, encrypted secrets and bindings, real R2/cron, platform limits, cold starts, PWA/browser behaviour, and device printing. The contract suite cannot verify any of those.
 - Production is never a test target. Do not run mutating tests or full-table reports against it during cutover or store hours.
