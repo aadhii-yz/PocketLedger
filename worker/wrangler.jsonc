@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "pocketledger",
+  "routes": [{ "pattern": "mygarments.yzlabs.dev", "custom_domain": true }],
   "main": "src/index.ts",
   "compatibility_date": "2026-11-22",
   "upload_source_maps": true,
@@ -29,6 +30,7 @@
   "env": {
     "staging": {
       "name": "pocketledger-staging",
+      "routes": [{ "pattern": "plstaging.yzlabs.dev", "custom_domain": true }],
       "vars": { "BACKUP_PREFIX": "staging" },
       "assets": {
         "directory": "../frontend/build",

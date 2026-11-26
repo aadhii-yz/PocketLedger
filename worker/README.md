@@ -117,7 +117,7 @@ The table metadata lives in `src/pb-schema.ts`; add fields there and in
 PB_URL=http://127.0.0.1:8787 npm run test:contract
 
 # read-only cutover smoke (safe for staging; no creates/updates/deletes)
-PB_URL=https://pocketledger-staging.example.workers.dev npm run test:smoke
+PB_URL=https://plstaging.yzlabs.dev npm run test:smoke
 ```
 
 `scripts/seed-users.mjs` also creates the fixture's `Test Shop Two` and assigns
@@ -138,11 +138,15 @@ PB_URL=https://pocketledger-staging.example.workers.dev npm run test:smoke
 - `POST /api/admin/maintenance` (IMPORT_TOKEN) runs the same job for testing.
 - `JWT_SECRET` and `IMPORT_TOKEN` are Worker secrets; `observability.enabled`
   turns on Workers Logs.
-- `.github/workflows/deploy-worker.yml` builds/checks the frontend, typechecks
-  the Worker and deploys either staging or production using
-  `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`.
+- Custom domains are declared in `wrangler.jsonc`:
+  staging `plstaging.yzlabs.dev`, production `mygarments.yzlabs.dev`.
+  No GitHub–Cloudflare integration; deploy manually with a logged-in Wrangler.
 
 ```bash
+# frontend must be built with VITE_PB_URL=/ first
+cd ../frontend && npm run check && VITE_PB_URL=/ npm run build
+cd ../worker && npm run typecheck
+
 npm run deploy:staging
 # production after cutover
 npm run deploy

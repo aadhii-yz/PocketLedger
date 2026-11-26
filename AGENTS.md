@@ -131,7 +131,7 @@ Stock is keyed by `(product, location)`; uniqueness is now enforced by the DB in
 | `companion_app/lib/` | Flutter app: `screens/` (web, settings, wifi wizard), `services/` (discovery, connections, TSPL, ESC/POS, print server, update, wifi switcher) |
 | `docs-site/src/content/docs/` | 17 Starlight docs pages (installation, user-guide, printers, troubleshooting) |
 | `docs/` | Companion-app setup guides (linux, windows, printers) |
-| `.github/workflows/` | 4 workflows: `release.yml` (Go backend), `build-companion.yml`, `docs.yml`, `deploy-worker.yml` (Cloudflare) |
+| `.github/workflows/` | 3 workflows: `release.yml` (Go backend), `build-companion.yml`, `docs.yml`; Worker deploys are manual |
 | `temp/` | Scratch notes/backups — not part of the product |
 | `printer_ui/` | Reference label-printer firmware web UI (gitignored) |
 
@@ -239,7 +239,7 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 - **Package manager**: **npm only** (committed lockfiles; no bun/yarn/pnpm). `frontend/.npmrc` sets `legacy-peer-deps=true` (Vite 8 peer deps) and `engine-strict=true`. `package.json` `overrides` patch CVEs in transitive deps (`serialize-javascript`, `brace-expansion`, `dompurify`, `fast-uri`, `glob`, `minimatch`, `source-map-js`) — add new deps with these constraints in mind.
 - **Flutter**: `stable` channel, SDK `>=3.3.0 <4.0.0`; `pubspec.lock` committed (CI caches keyed on it).
 - **Frontend stack**: Svelte 5.59, SvelteKit 3.4, Vite 8.3, Tailwind v4 (theme in `src/styles/theme.css`), zod 4, pocketbase client, chart.js + svelte-chartjs, lucide-svelte, date-fns, qz-tray (lazy), @zxing/browser + @zxing/library (both installed explicitly — npm won't auto-install the peer dep), canvas-confetti, clsx, tailwind-merge.
-- **CI**: workflows are build/deploy-only; `deploy-worker.yml` also runs frontend `npm run check`/build and Worker `npm run typecheck` before deploying. Companion builds are manual `workflow_dispatch`. No contract suite runs in CI.
+- **CI**: workflows are build/deploy-only for the Go backend, companion app and docs. Worker deploys are manual (`npm run deploy:staging` / `npm run deploy`); no GitHub–Cloudflare connection. No contract suite runs in CI.
 - **Camera barcode scanning** (`BarcodeScanner.svelte`) needs HTTPS or `localhost`; `@zxing/browser` is iOS-only fallback (Android uses native `BarcodeDetector`).
 
 ## Testing & QA
@@ -302,6 +302,6 @@ No contract test requires staging. Staging is only for deployment-level and brow
 - `cd backend && go build ./...` + `go vet ./...`.
 - `cd worker && npm run typecheck`; `npx wrangler deploy --dry-run` validates bundle/bindings.
 - `cd companion_app && flutter analyze`.
-- **CI is build/deploy-only.** `.github/workflows/deploy-worker.yml` runs frontend check/build and Worker typecheck before `wrangler deploy`; it does not run the contract suite. Run the local fixture before deploying.
+- **Worker deploys are manual** from `worker/` after frontend check/build and Worker typecheck: `npm run deploy:staging` (`plstaging.yzlabs.dev`) or `npm run deploy` (`mygarments.yzlabs.dev`). There is no GitHub–Cloudflare integration and no deploy workflow.
 - **UI and printing remain manual**: `make run` plus a real browser/companion device for billing → stock deduction, transfers, receipt/label printing, camera scanning, and PWA updates.
 - If adding tests: backend services/handlers can use a temp/in-memory PocketBase app (never `backend/pb_data/`); the companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written (real discovery, HTTP server, timers in `initState`).

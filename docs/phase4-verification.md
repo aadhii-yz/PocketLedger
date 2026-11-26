@@ -1,7 +1,10 @@
 # Phase 4 verification
 
-Staging: `https://pocketledger-staging.adithyaselvam1102.workers.dev`
+Staging: `https://plstaging.yzlabs.dev` (previously
+`pocketledger-staging.adithyaselvam1102.workers.dev`)
 Worker version at final test time: `7994b068-6c4d-4f41-94e1-4669cad1b851`
+
+Production domain for cutover: `https://mygarments.yzlabs.dev`.
 
 ## Static assets (WP-4.1)
 
@@ -46,13 +49,16 @@ Worker version at final test time: `7994b068-6c4d-4f41-94e1-4669cad1b851`
   git-ignored.
 - `observability.enabled: true` in `wrangler.jsonc`.
 
-## Deploy workflow (WP-4.5)
+## Deploy process (WP-4.5)
 
-`.github/workflows/deploy-worker.yml` is manual (`workflow_dispatch`) with
-`staging`/`production` targets. It runs frontend install/check/build (with
-`VITE_PB_URL=/`) and Worker typecheck before `wrangler deploy`. It expects
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. It has
-not been executed from GitHub in this environment.
+Owner decision: **no GitHub–Cloudflare integration**. The Worker is deployed
+manually with a logged-in Wrangler after the frontend check/build
+(`VITE_PB_URL=/`) and `npm run typecheck`.
+
+- Staging: `plstaging.yzlabs.dev` → `npm run deploy:staging`
+- Production: `mygarments.yzlabs.dev` → `npm run deploy`
+- Both custom domains are declared in `worker/wrangler.jsonc`.
+- The earlier `deploy-worker.yml` workflow was removed.
 
 ## PWA and device test (WP-4.6)
 
@@ -94,7 +100,22 @@ Duration    73.39s
 ```
 
 This run used the staging fixture and mutated it with the suite's temporary
-records (the suite already cleans up most of them).
+records (the suite already cleans up most of them). It predates the
+`plstaging.yzlabs.dev` custom domain.
+
+## Read-only cutover smoke
+
+`PB_URL=https://plstaging.yzlabs.dev npm run test:smoke`:
+
+```
+Test Files  1 passed (1)
+Tests       6 passed (6)
+Duration    21.22s
+```
+
+The suite performs no writes. It covers SPA fallback, JSON API 404, auth
+rejection, role read access, lists/dashboard, records API, barcode PNG, and
+the print logo.
 
 ## Gate 4 status
 
