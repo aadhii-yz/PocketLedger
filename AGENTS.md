@@ -221,6 +221,48 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 - **Migrations run on DO start** under `blockConcurrencyWhile`. Default code-update strategy is deferred up to 5 minutes; use `--durable-objects-code-update-mode immediate` for a maintenance-window schema deploy. Verify via `/api/admin/health`.
 - **Renaming/deleting** the Worker, DO class, or `DO_NAME` creates a new storage identity; the old data is not carried over automatically.
 
+### Feature workflow and environments
+
+`master` is production code. Use a feature branch, test locally, deploy staging
+manually, rehearse migrations against a production-shaped backup, then deploy
+production manually. There is no GitHub–Cloudflare auto-deploy.
+
+| Environment | Worker | Data |
+|---|---|---|
+| Production | `pocketledger` → `mygarments.yzlabs.dev` | Real store data, persistent DO |
+| Staging | `pocketledger-staging` → `plstaging.yzlabs.dev` | Disposable test data, persistent DO |
+| Rehearsal | `pocketledger-rehearsal` | Disposable production-shaped restore target |
+| Local | `wrangler dev` → `:8787` | `temp/phase1/wrangler`, fully disposable |
+
+Rules:
+
+- **Never write test data to production.** Production may receive only the
+  intended initial import, real staff accounts, and real sales. Use the
+  read-only smoke suite there.
+- **Full contract suite is local-only.** It mutates data and is unnecessary on
+  staging or production.
+- Normal code deploys preserve DO data. A frontend-only deploy touches only
+  assets. Backups are required before schema changes, not for ordinary deploys.
+- **Staging** is for functional/deployment checks. Its data can be stale and
+  is not a substitute for a production-shaped migration test.
+- **Rehearsal** is disposable. To test a migration against real data:
+  1. take a current production backup;
+  2. delete/recreate the rehearsal Worker (requires owner approval);
+  3. restore the production backup into the empty rehearsal DO;
+  4. deploy the feature code to rehearsal;
+  5. verify `/api/admin/health`, migration results, reconciliation and smoke.
+- **Production deploy:** take a fresh export, deploy during a maintenance
+  window, verify `/api/admin/health` migrations and run read-only smoke. For a
+  schema deploy that must not wait for the default 5-minute deferred update,
+  use `wrangler deploy --durable-objects-code-update-mode immediate`.
+- **Schema changes** require a new numbered migration and matching
+  `pb-schema.ts` / `PUBLIC_TABLES` updates. Never edit an applied migration.
+  Test the migration against a restored production backup before production.
+- **Destructive operations** — deleting/recreating rehearsal, restoring over
+  production, deleting Workers/namespaces — require explicit owner approval.
+- Keep `README.md`, `AGENTS.md`, `worker/README.md`, docs-site pages and
+  `docs/migration-followups.md` current when behavior or deployment changes.
+
 ### Frontend (TypeScript/Svelte)
 
 - **Single source of truth for types**: `src/lib/schemas.ts` — zod collection schemas (snake_case, matching the Worker's `worker/src/pb-schema.ts` and `backend/pb_schema.json` reference), `z.infer<>` TS types, form input schemas, `firstError()`. Don't define record types elsewhere.
