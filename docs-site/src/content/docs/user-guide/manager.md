@@ -23,7 +23,9 @@ Under **Manager → Reports**, you can filter bills by:
 - Shop / location
 - Payment method
 
-Bills are listed with invoice number, customer, amount, and payment method. Export is not built-in — use PocketBase's admin panel for data exports if needed.
+Bills are listed with invoice number, customer, amount, and payment method. A
+full database export is available to admins under **Admin → Backups**; there is
+no PocketBase admin panel.
 
 ## User management
 
@@ -48,7 +50,10 @@ When creating a `pos` user, select their **Assigned shop** — this scopes all t
 | Type | `warehouse` or `shop` |
 | Active | Inactive locations don't appear in location selectors |
 
-The default locations (one Warehouse, one Shop) are seeded on first launch and cannot be deleted if they have stock or bills associated.
+Locations can be created and edited here. A location cannot be deleted while it
+has stock, bills, or transfers associated with it. There is no automatic
+default-location seeding in the hosted Worker; imported data already contains
+the store's locations.
 
 ## Print settings
 

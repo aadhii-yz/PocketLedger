@@ -1,7 +1,12 @@
 # Frontend → Backend API Contract
 
+> **Current implementation:** `https://mygarments.yzlabs.dev` runs the Cloudflare
+> Worker in `worker/`. The contract below is still the frontend contract; the Go
+> handlers named here are archived on `old-go-backend`. Worker parity is covered
+> by `worker/test/contract/`.
+
 Every backend surface the SvelteKit frontend actually calls, with the JSON it requires.
-Derived from `frontend/src/**` (call sites cited) and cross-checked against `backend/handlers/*.go`.
+Derived from `frontend/src/**` (call sites cited) and cross-checked against the archived Go handlers.
 
 Two families:
 

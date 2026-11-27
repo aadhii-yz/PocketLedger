@@ -16,7 +16,7 @@ The admin section (`/admin`) is restricted to users with the `admin` role.
 | Data | JSON payload with context (product ID, quantities, etc.) |
 | Created | Timestamp |
 
-Logs older than **90 days** are pruned automatically at startup.
+Logs older than **90 days** are pruned by the nightly maintenance job.
 
 The log table is filterable by level. Use it to:
 - Audit who did what and when
@@ -25,30 +25,44 @@ The log table is filterable by level. Use it to:
 
 ## User management
 
-`/admin/users` — create, edit, and deactivate users. Same interface as the manager view, but admins can also change roles, including granting or revoking `admin` access.
+`/admin/users` — create, edit, and deactivate users. Same interface as the manager view, but admins can also change roles, including granting or revoking `admin` access. Use the key icon on a user row to set a new password.
 
 **Changing a `pos` user's shop:** update their `assigned_shop` field. The change takes effect on their next login (the billing page re-reads the shop from the auth record).
 
-## Database access
+## Backups
 
-PocketBase's built-in admin UI is available at `/_/` (e.g. `https://your-app.example.com/_/`). Log in with your superadmin credentials to:
-- Browse and edit any collection directly
-- Export data as JSON or CSV
-- Manage database indexes and access rules
-- View PocketBase's built-in request logs
+`/admin/backups` manages the hosted database:
+
+- **Backup now** creates a labeled NDJSON export in R2.
+- **Download** saves a copy locally.
+- **Restore** replaces all data in one transaction after typing `RESTORE`.
+- A `pre-restore-*` safety backup is written first; writes are blocked while
+  restoring, and reads stay available.
+- The nightly export runs at 20:00 UTC / 01:30 IST.
+
+Restoring an older backup discards writes made after it. If the current admin
+account is not present in the backup, that session is invalidated.
+
+There is no PocketBase `/_/` panel. Direct database/index editing is not exposed
+in the app.
 
 ## Pre-delete protection
 
-The system blocks deletion of:
-- **Products** that have any stock records — delete the stock entries first
-- **Locations** that are referenced by stock, bills, or transfers — resolve references first
+Deletion rules:
 
-This prevents orphaned data and broken foreign keys.
+- **Products** referenced by stock, movements, bills, returns, or transfers are
+  soft-deleted (`is_active = false`) and disappear from active lists. History
+  and `created_by` references remain.
+- **Locations** referenced by stock, bills, or transfers are blocked.
+- **Vendors** with purchase batches are blocked.
+- Unreferenced products are hard-deleted.
 
-## Startup behaviour
+## Runtime behaviour
 
-On every server start, PocketLedger:
-1. Runs `CreateCollections` — idempotently creates or updates database collections and indexes
-2. Seeds default Warehouse and Shop locations if they don't exist
-3. Back-fills `location` fields on existing stock records if missing
-4. Prunes `system_logs` older than 90 days
+- The Worker and its SQLite Durable Object start on demand; normal deploys keep
+  the database.
+- Schema migrations run only when a new version is deployed and the Durable
+  Object restarts.
+- The nightly job prunes logs older than 90 days and writes the R2 export.
+- Cloudflare Durable Object SQLite PITR covers the previous 30 days for
+  same-database recovery.

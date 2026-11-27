@@ -1,10 +1,13 @@
 # Phase 4 verification
 
+> Historical verification record. The migration completed on 2026-11-27;
+> production is live at `https://mygarments.yzlabs.dev` on `master`.
+
 Staging: `https://plstaging.yzlabs.dev` (previously
 `pocketledger-staging.adithyaselvam1102.workers.dev`)
-Worker version at final test time: `7994b068-6c4d-4f41-94e1-4669cad1b851`
+Worker version at the Phase 4 test time: `7994b068-6c4d-4f41-94e1-4669cad1b851`
 
-Production domain for cutover: `https://mygarments.yzlabs.dev`.
+Production: `https://mygarments.yzlabs.dev`.
 
 ## Static assets (WP-4.1)
 
@@ -136,3 +139,15 @@ the print logo.
 - PWA installed-upgrade test: **not performed**; registration and active
   controller verified only.
 - Latency: collected above; owner acceptance pending.
+
+## Post-cutover (2026-11-27)
+
+- Final snapshot imported into production: 909 bills, 1,795 bill items, 397
+  stock rows, 2,450 movements, 4 users; reconciliation PASS.
+- Production read-only smoke: 6/6.
+- Users provisioned with preserved IDs and new passwords.
+- Post-password-change production export created and restored into a scratch DO
+  with `RESTORE PASS`.
+- Final snapshot archived in `temp/snapshots/` and R2
+  `snapshots/final-2026-11-27/`.
+- Old VPS stopped; devices switched to the production domain.

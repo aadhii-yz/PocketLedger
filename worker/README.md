@@ -1,11 +1,16 @@
 # Worker / contract suite
 
-Phase 0 safety net for the PocketBase → Hono/Cloudflare migration. The suite
-drives the **unmodified Go backend** exactly as the frontend does: the
-`pocketbase` JS SDK for collection calls and raw `fetch` with the raw token for
-`/api/custom/*`.
+> **Status: migration complete.** Production is
+> `https://mygarments.yzlabs.dev` on this Worker. `master` is the Worker
+> codebase; the Go/PocketBase implementation is archived on `old-go-backend`.
+> The Go-reference instructions below are historical golden validation, not the
+> production path.
 
-## Run against the Go reference
+The Phase 0 suite drove the unmodified Go backend exactly as the frontend does:
+the `pocketbase` JS SDK for collection calls and raw `fetch` with the raw token
+for `/api/custom/*`. The same suite now runs against the local Worker.
+
+## Historical: run against the Go reference
 
 ```bash
 # one-time: build the Go binary and start a disposable copy of temp/testDB

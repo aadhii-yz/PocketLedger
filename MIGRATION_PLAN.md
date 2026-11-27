@@ -1,10 +1,18 @@
 # PocketLedger migration plan: PocketBase/Go on a VPS to Hono on Cloudflare
 
+> **Status: COMPLETE (2026-11-27).** Production is
+> `https://mygarments.yzlabs.dev` on the Cloudflare Worker + `LedgerDO`.
+> `master` is the Worker codebase; the old Go/PocketBase implementation is
+> archived on `old-go-backend`. The VPS/PocketBase system is stopped. The final
+> snapshot is preserved in `temp/snapshots/` and R2
+> `snapshots/final-2026-11-27/`. The sections below are the historical runbook,
+> not pending work.
+
 Audience: coding agents working in this repo, and the owner.
 Written 2026-11-22 from a review of the repo at commit `a3a1bfb`.
-Companion docs: `AGENTS.md` (repo conventions), `backend/pb_schema.json` (schema source of truth), `FRONTEND_BACKEND_API_CONTRACT.md` (exact frontend↔backend contract).
+Companion docs: `AGENTS.md` (repo conventions), `worker/src/pb-schema.ts` and `worker/migrations/` (current schema), `backend/pb_schema.json` (archived PocketBase reference), `FRONTEND_BACKEND_API_CONTRACT.md` (exact frontend↔backend contract).
 
-Revision 3 (2026-11-22): owner decisions — barcode stays PNG (SVG rejected), no fallback host/rollback, `temp/testDB/` is the test fixture, DO implementation first with external DB evaluated only after latency. Revision 2: corrected from a second review of the API contract and the PocketBase JS SDK 0.26.8 — filter operators, `getFullList` paging, record metadata, file-route access, JSON serialization, device tests, and added follow-ups. See §1, §2, §5, §6, §8, §9.
+Revision 4 (2026-11-27): migration completed and production cut over; branch layout and final snapshot/backup locations recorded above. Revision 3 (2026-11-22): owner decisions — barcode stays PNG (SVG rejected), no fallback host/rollback, `temp/testDB/` is the test fixture, DO implementation first with external DB evaluated only after latency. Revision 2: corrected from a second review of the API contract and the PocketBase JS SDK 0.26.8 — filter operators, `getFullList` paging, record metadata, file-route access, JSON serialization, device tests, and added follow-ups.
 
 ---
 
@@ -31,9 +39,9 @@ The real difficulty is **not** the handlers. It is (a) transactions and (b) the 
 |---|---|---|---|
 | D1 | Database and transactions | **Hono Worker + one SQLite-backed Durable Object (`LedgerDO`, single instance named `main`) as the database.** All writes are methods on the DO using `ctx.storage.transactionSync`. **Implement on the DO first; evaluate Neon/Supabase only after WP-4.7 latency is measured.** Do not switch the database mid-port. | Every money/stock handler is read, decide, write, roll back on failure. `transactionSync` rolls back when the callback throws, so handlers port almost line by line. D1 only offers `db.batch()` with statements prepared up front, so each handler would have to be redesigned as pure SQL (CHECK constraints, subselects, triggers). That is where parity bugs would hide. A single DO also serialises writes, which removes the retry-on-collision loops. Point-in-time recovery (30 days) comes included. |
 | D2 | Frontend compatibility | **PocketBase-compatible shim** for the exact subset the frontend uses (section 5, phase 3). Frontend unchanged. | Decouples "move infrastructure" from "refactor UI". Testable by replaying recorded calls against both backends. Typed endpoints can replace the shim screen by screen later. |
-| D3 | Auth | JWT (HS256, 14-day expiry like PocketBase, must contain `exp` because the PB JS SDK reads it for `authStore.isValid`). Passwords hashed with PBKDF2-SHA256, 100,000 iterations via WebCrypto (see section 9 on the iteration cap). **Users are re-created, not migrated.** | Accounts are dummy emails like `manager1@my.store`; no email verification, reset, or OAuth is used anywhere. A handful of accounts, so no bcrypt compatibility work. |
+| D3 | Auth | JWT HS256 with a **5-day** expiry (must contain `exp` because the PB JS SDK reads it for `authStore.isValid`). Passwords hashed with PBKDF2-SHA256, 100,000 iterations via WebCrypto. **Users are re-created, not migrated;** production provisioning preserves the source IDs and sets new passwords. | PocketBase stored bcrypt hashes, which the Worker does not verify. Preserving IDs keeps `created_by` references and POS bill scoping intact; new passwords are set at cutover. |
 | D4 | Files | Only `print_settings.logo` is real (<= 512 KB). Store as a BLOB in a `files` table inside the DO. Serve at `/api/files/{collectionId}/{recordId}/{filename}`. Ignore the `thumb` query param. Drop `products.image` (never used by the UI). **This route must be readable without an `Authorization` header**: the settings preview loads the logo via `<img src>` (`manager/print-settings/+page.svelte:104,166`), while `print.ts:50-54` fetches it with a token. Make this one route public (a shop logo is not sensitive), or return `logo_base64` in the settings payload. Do not require auth. | No R2 needed for one file; it is included in PITR and exports. |
-| D5 | Barcode | `GET /api/custom/barcode/{productId}` keeps returning **Code128 PNG** (`Content-Type: image/png`), generated in the Worker by a pure-TS encoder (e.g. `bwip-js`, to be verified) or, if the Worker bundle/CPU makes that impractical, generated client-side with `JsBarcode` → canvas → PNG data URL. **SVG is rejected by the owner** — do not gamble on QZ Tray rendering it. | Go's PNG generator cannot run on Workers, but the HTTP contract can stay identical. The Flutter print path builds TSPL natively and never calls this endpoint. Two frontend consumers use it: the product edit modal preview (`stock/products/+page.svelte`, blob → object URL) and the QZ / `window.open` fallbacks in `print.ts` (blob → data URL). PNG works for both. Choose server-side PNG first; client-side PNG is the fallback if the Worker encoder is impractical. |
+| D5 | Barcode | `GET /api/custom/barcode/{productId}` returns **Code128 PNG** (`Content-Type: image/png`, 300×80), generated by the Worker's pure-TS encoder. **SVG is rejected by the owner.** | Go's PNG generator cannot run on Workers, but the HTTP contract stays identical. The Flutter print path builds TSPL natively and never calls this endpoint. The product modal and QZ/`window.open` fallbacks both consume the PNG blob. No client-side fallback was needed. |
 | D6 | Hostname | **The hostname changes, once.** The current `*.duckdns.org` name cannot be attached to a Worker (Custom Domains need a zone you own on Cloudflare; see section 9). **Owner decision 2026-11-26: staging is `https://plstaging.yzlabs.dev`; production is `https://mygarments.yzlabs.dev` on the owner's `yzlabs.dev` Cloudflare zone. No `workers.dev` production URL.** | Every device needs a one-time change: the Flutter app's URL setting (`SettingsService.pocketledgerUrl`, stored per device), re-opening or re-installing the PWA, and logging in again (the PWA's saved accounts in `localStorage` are per origin, so they do not carry over). **Owner decision 2026-11-22: no fallback host.** The old URL is gone when the VPS expires; cut over only after all gates are green. |
 | D7 | Data formats | Storage keeps PocketBase's SQLite representation: UTC timestamps as `YYYY-MM-DD HH:MM:SS.mmmZ` TEXT, 15-char `[a-z0-9]` ids, booleans INTEGER 0/1, JSON columns TEXT. **API serialization must match PocketBase, not SQLite:** booleans are JSON `true`/`false`, JSON columns are parsed objects/arrays, ids remain strings. Preserve ids and `created` on import. | The stats SQL (`DATE(created)`, `strftime`) keeps working. The frontend compares booleans by identity (`verified !== false`, `show_customer_info !== false`, `is_active !== false`); returning `0`/`1` silently flips those checks. `products.details` is consumed with `Object.entries`. |
 | D8 | Backups | DO point-in-time recovery (30 days) plus a nightly NDJSON export to R2 via a Cron Trigger, plus a manual admin export endpoint. Admin UI `/admin/backups` lists/creates/downloads backups and restores one in place with a typed confirmation, safety export and atomic replace. `restore-export.mjs` restores into an empty DO. Both include users and PBKDF2 hashes. The 2026-11-22 backup is the current test fixture (`temp/testDB/`). | Never a single copy of the client's data; a backup is only useful if it can be restored. |
@@ -56,7 +64,7 @@ The real difficulty is **not** the handlers. It is (a) transactions and (b) the 
 | `GET /api/custom/users` (email-hiding bypass) | Yes | Trivial: nothing is hidden. Must return `id, email, role, name, assigned_shop, verified, created` — the admin/manager users pages read `verified` (active) and `created` (date column). |
 | File storage (multipart `FormData`, `logo = ""` removes) | `print_settings.logo` only | D4 |
 | Realtime | No | Nothing |
-| Admin UI `/_/` and superuser upsert in `entrypoint.sh` | Operationally | In-app `admin` role plus an admin seed script and `wrangler`/export tooling. No equivalent UI. |
+| Admin UI `/_/` and superuser upsert in `entrypoint.sh` | Operationally | In-app `/admin` pages for users, logs and backups, plus admin seed/import scripts. There is no direct collection/index editor. |
 | Self-healing schema bootstrap | Yes (`collections/schema.go`) | Numbered SQL migrations applied on DO start under `blockConcurrencyWhile`, tracked in a `_migrations` table |
 | Static SPA hosting with fallback | Yes | Workers static assets with SPA fallback |
 | TLS, process supervision, Docker/Koyeb | Yes | Cloudflare |
@@ -183,27 +191,32 @@ Manual click-through (per role): log in; the role's landing page loads; one writ
 - **WP-4.7 Latency.** Measure p95 for login, product list and bill create from the outlet's network. Also run a large report or the nightly export concurrently with a bill create to measure head-of-line blocking on the single DO. Write the numbers into the PR.
 - **Gate 4:** staging passes the contract suite over the network, the device test and the PWA upgrade test; measured latency is acceptable to the owner.
 
-### Phase 5: Cutover (runbook)
+### Phase 5: Cutover (**completed 2026-11-27**)
 
-**Owner decision 2026-11-22: no fallback host.** The VPS is not renewed and there is no 14-day rollback target. **Owner decision 2026-11-26: no VPS backup at all** — the final DB snapshot is the only source, and it arrives the day before cutover. Cut over only when Gates 0–4 are green. Take a checksummed copy of that snapshot to at least two independent locations immediately, verify `PRAGMA integrity_check`, import it into the empty rehearsal Worker, and reconcile before touching production. Do not cut over early to beat the deadline.
+**Outcome:** production imported, reconciled, provisioned, smoke-tested and live at `https://mygarments.yzlabs.dev`. The final snapshot is archived in `temp/snapshots/` and R2 `snapshots/final-2026-11-27/`. The steps below are the executed runbook.
+
+**Owner decision 2026-11-22: no fallback host.** The VPS is not renewed and there is no 14-day rollback target. **Owner decision 2026-11-26: no VPS backup at all** — the final DB snapshot is the only source.
 
 Preconditions: Gates 0–4 green; Workers Paid active; `mygarments.yzlabs.dev` live; the final DB snapshot is integrity-checked and stored in at least two independent locations; it has been imported into the empty **rehearsal** Worker (`pocketledger-rehearsal`) and the reconciliation report matches; a written list of every device that must be switched (each companion app install, each installed PWA, each bookmark); the owner and the client have agreed a window when the outlet is closed.
 
 1. Announce the window. Tell staff the app has a new address and everyone will have to log in once.
 2. Freeze PocketBase: stop the service (or block writes), then take the final DB snapshot, checksum it, store at least two copies (one offline), and upload one to R2. This is the only copy; do not delete the old disk until production is verified.
 3. Import into **production** (fresh DO), create the staff accounts **with the source user ids** (`users-template.mjs` + `provision-users.mjs`), run the reconciliation report. Stop here if any line differs.
-4. Run `SMOKE_ACCOUNTS_FILE=../temp/production-smoke.json PB_URL=https://mygarments.yzlabs.dev npm run test:smoke` plus a human test: one bill, one receipt print, one label print, one stock entry. The file holds one real account per role; never seed test users in production.
+4. Run `SMOKE_ACCOUNTS_FILE=../temp/production-smoke.json PB_URL=https://mygarments.yzlabs.dev npm run test:smoke`. It is read-only. Do not create synthetic bills or stock entries in production; validate writes on rehearsal, then treat the first real sale as the write-path check. Print existing bills/products for device tests.
 5. Switch the devices, one by one, using the device list: set the new URL in the companion app, re-open or re-install the PWA, log in, print one receipt and one label. Tick each device off. The old system is off and must never accept writes again.
 6. **No VPS rollback.** Keep the final snapshot and every R2 export immutable. If rollback is unavoidable, restore the final snapshot into a scratch DO (or the production DO via PITR) and re-enter any post-cutover sales; the owner decides. Do not restart the old system after new writes exist.
 7. Daily for the first week: check logs, check that the nightly export appeared in R2, spot-check totals against the outlet's own records.
 
 ### Phase 6: Decommission and cleanup
 
-- After 14 clean days and **one successful restore drill** (restore the latest R2 export into a scratch DO and compare totals), confirm the VPS is off/expired. If it is still reachable for any reason, ensure it cannot accept writes. Check host.co.in's cancellation and refund terms before the next invoice; do not assume a prorated refund.
+The VPS subscription ends immediately after cutover, so there is no 14-day window. The restore drill was completed from the post-password production export into a scratch DO before decommissioning.
+
+- Confirm the VPS is off/expired and cannot accept writes.
 - Remove Caddy, the DuckDNS update cron job and the old DuckDNS name once nothing points at them.
-- Remove or archive the Go backend, `Dockerfile`, `entrypoint.sh`, Koyeb/VPS docs. Update `README.md`, `AGENTS.md` and the docs-site pages that describe hosting.
-- Add the contract suite and `npm run check` to CI.
+- Keep `backend/` and the `old-go-backend` branch as reference until no longer needed; remove the Go release workflow only when the archive is no longer maintained.
+- Keep the final snapshot, production R2 exports, and the R2 final-snapshot copy.
 - Schedule a monthly restore drill.
+- Add the contract suite to CI only if a disposable fixture can be provided.
 
 ---
 

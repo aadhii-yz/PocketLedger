@@ -34,15 +34,15 @@ Click **Scan Now** on any printer card to re-run detection without restarting th
 
 The PocketLedger URL in Settings isn't reachable.
 
-- Check that the backend is running (`curl https://your-app.example.com/api/health`)
+- Check the hosted Worker: `curl https://mygarments.yzlabs.dev/api/health`
 - Verify the URL includes `https://` — plain `http://` is blocked for camera access
-- Check your network connection
+- Check your network connection and Cloudflare status
 
 ### Login fails / "Invalid credentials"
 
-- Confirm the user exists in the PocketBase admin UI at `/_/`
-- Check that the user's `role` field is set — accounts without a role get a generic dashboard with no content
-- Password reset: in the PocketBase admin UI, edit the user and set a new password
+- Confirm the user exists in **Admin → Users**
+- Check that the user's role is set — accounts without a role get a generic dashboard with no content
+- Password reset: an admin uses the key icon on the user row in **Admin → Users**
 
 ### Stock quantity didn't update after billing
 

@@ -1,6 +1,11 @@
 # Phase 1 import reconciliation
 
-Source: `temp/testDB/data.db`
+> Historical record. The migration is complete; production is
+> `https://mygarments.yzlabs.dev`. The target below was the old staging
+> hostname.
+
+Source: `temp/testDB/data.db` (the 2026-11-22 fixture, superseded by
+`temp/snapshots/finalDB/`)
 Target: `https://pocketledger-staging.adithyaselvam1102.workers.dev`
 
 | metric | source | target | status |
@@ -31,4 +36,6 @@ Target: `https://pocketledger-staging.adithyaselvam1102.workers.dev`
 
 **PASS**
 
-Users are not imported: they are re-created with fresh PBKDF2 hashes (WP-3.7).
+Users are not imported. Test accounts use fresh PBKDF2 hashes (WP-3.7); the final
+production accounts were provisioned with the snapshot's original user IDs and
+new passwords, so `created_by` references remain valid.

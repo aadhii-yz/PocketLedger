@@ -1,25 +1,36 @@
 # Repository Guidelines
 
-Guide for AI assistants working in the PocketLedger monorepo: a single-store point-of-sale + inventory system. A Go/PocketBase backend serves a SvelteKit PWA; a Flutter companion app bridges browsers to USB/TCP thermal printers; a Starlight docs site documents the product.
+Guide for AI assistants working in the PocketLedger monorepo: a single-store point-of-sale + inventory system. A Cloudflare Worker (Hono + one SQLite-backed Durable Object) serves a SvelteKit PWA; a Flutter companion app bridges browsers to USB/TCP thermal printers; a Starlight docs site documents the product.
+
+## Migration status
+
+- **Complete.** Production cut over to `https://mygarments.yzlabs.dev` on 2026-11-27.
+- `master` is the Worker rewrite. The old Go/PocketBase backend is archived on `old-go-backend` and still present in `backend/` for reference.
+- Staging: `https://plstaging.yzlabs.dev`. Rehearsal: `https://pocketledger-rehearsal.adithyaselvam1102.workers.dev`.
+- There is no VPS, Go binary, PocketBase process, or external SQL database in production.
 
 ## Project Overview
 
-Three main components plus docs:
+Current production components:
 
-1. **`backend/`** — Go + [PocketBase](https://pocketbase.io/) v0.39.9 (Go 1.26.5, SQLite via `modernc.org/sqlite`, CGO-free). PocketBase provides the REST API, auth, and storage; all business logic is custom handlers under `/api/custom/*`. Schema is bootstrapped idempotently at startup — there are no migrations.
-2. **`frontend/`** — SvelteKit 3 / Svelte 5 (runes mode) static-adapter PWA, Tailwind CSS v4. Built to `frontend/build/` and copied into `backend/pb_public/` so the Go binary serves the SPA on `:8090`.
+1. **`worker/`** — Hono Worker + `LedgerDO`, the SQLite-backed Durable Object named `main`. Serves `/api/*` and the built SPA through Workers Assets. Schema migrations live in `worker/migrations/`. Deploys are manual.
+2. **`frontend/`** — SvelteKit 3 / Svelte 5 (runes mode) static-adapter PWA, Tailwind CSS v4. Built to `frontend/build/` and served by the Worker.
 3. **`companion_app/`** — Flutter app (`pocketledger_print`, v1.2.1) that prints to LAN/USB thermal printers (TSPL label + ESC/POS receipt). Dual mode: embedded WebView (JS channel) or local HTTP server on `localhost:8765` for browser users.
-4. **`docs-site/`** — Starlight (Astro) docs deployed to GitHub Pages at `https://aadhii-yz.github.io/PocketLedger/`, with `llms.txt`/`llms-full.txt` generated at build time.
+4. **`docs-site/`** — Starlight (Astro) docs deployed to GitHub Pages at `https://aadhii-yz.github.io/PocketLedger/`.
+5. **`backend/`** — archived Go + PocketBase v0.39.9 implementation. Do not deploy it; preserved on `old-go-backend`.
 
-Roles (PocketBase → frontend): `admin`, `manager`, `pos` → `billing`, `stock_entry` → `stock`.
+Roles (backend → frontend): `admin`, `manager`, `pos` → `billing`, `stock_entry` → `stock`.
 
 ## Architecture & Data Flow
 
-### Backend (`backend/`)
+### Archived Go backend (`backend/`, branch `old-go-backend`)
+
+> This section documents the retired implementation. Do not deploy or extend it
+> for production; use `worker/` and the Worker conventions below.
 
 - **Schema is self-healing, not migrated.** `collections.CreateCollections` runs at every startup; each `ensure*` function uses a two-branch pattern: if the collection exists, add missing fields/indexes and tighten rules; if not, create fresh. `EnsureDefaultLocations` runs after to back-fill rows (created timestamps, location defaults). Adding a field or index means editing **both** branches.
 - **`created` timestamps are not automatic.** PocketBase v0.39.x only creates a physical `created` column when a collection has an explicit `&core.AutodateField{Name: "created", OnCreate: true}`. Without it, any filter/sort on `created` fails with "unknown field". Always add it in both branches when a collection needs chronological queries, and back-fill existing rows.
-- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (29 routes):
+- **All custom routes** are registered in `main.go` under `/api/custom`, group-bound to `apis.RequireAuth()`, with per-route `middleware.RequireRole(...)` (chain after `RequireAuth`). Full route table (30 routes):
 
 | Method | Path | Roles |
 |---|---|---|
@@ -63,7 +74,7 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 - `GET /users` (`handlers/users.go`) returns all users including email via `FindRecordsByFilter`, bypassing PocketBase's email-hiding for non-superusers.
 - **Role restrictions on direct REST writes** (collection rules in `collections/schema.go`, enforced at the DB level independently of the custom handlers): `stock` `updateRule` is admin/manager only — `stock_entry` cannot `PATCH /api/collections/stock/records/{id}`; quantity changes must go through `POST /api/custom/stock/adjust`. `bill_items` `createRule` = pos/admin/manager and `stock_movements` `createRule` = admin/manager/stock_entry — direct REST inserts that bypass the handlers are rejected. `bills` `createRule` restricts `pos` to their `assigned_shop` (`@request.auth.role != 'pos' || shop = @request.auth.assigned_shop`); billing loads only that shop's stock and sends `shop_id` from `assigned_shop`. `manager`/`stock_entry` are otherwise unrestricted (any location, all transfer/stats routes; `assigned_shop` unused for them).
 
-**Key business rules:**
+**Key business rules (shared by the Worker port; implementation in `worker/src/domain/`):**
 
 - **SKU auto-generation** is client-side in `frontend/src/routes/stock/products/+page.svelte` (`generateSku()`): format `{CAT}-{NAME}-{NNNN}` — first 3 chars of the category name + first 3 chars of the product's first word (plus first 2 chars of a second word if present) + count of products in that category zero-padded to 4 digits. Auto-fills reactively while typing the name; any manual edit sets `skuIsAutoGenerated = false` and stops overwriting. DB-unique index `idx_products_sku`.
 - **Barcode auto-generation**: 10-digit zero-padded integer strings (`"0000000042"`). Two paths with the same `MAX(CAST(barcode AS INTEGER)) + 1` logic: (1) at create time — if the user leaves barcode blank, the frontend queries `MAX(barcode)` from `products` and saves the increment; (2) on demand — `POST /api/custom/barcode/generate` for existing products, executed in the handler with a retry loop on unique collision. `GET /api/custom/barcode/{productId}` returns a Code128 PNG (300×80 px) from `services.GenerateBarcodePNG`. Partial unique index `idx_products_barcode WHERE barcode != ''`.
@@ -74,11 +85,11 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 
 - SvelteKit 3 (Svelte 5), static adapter (`fallback: index.html`), **runes mode enforced project-wide** via the `sveltekit({ compilerOptions })` plugin in `vite.config.ts`. Root `+layout.ts`: `prerender = true`, `trailingSlash = 'always'`.
 - **Dynamic-param routes require a companion `+page.ts`** with `export const prerender = false; export const ssr = false;` (e.g. `/stats/[shopId]/`, `/billing/history/`); `/stats/overview` needs only `ssr = false`. Otherwise the static build fails.
-- **Data flow**: pages read PocketBase via the `pb` singleton or `customFetch('/api/custom/...')` from `src/lib/pb.ts`; form input is validated with zod `safeParse` + `firstError()`; lists render through the shared `DataTable` component.
-- **Auth/state**: `pb.authStore` is the source of truth; `authStore.svelte.ts` exposes a reactive runes mirror (`getIsAuth()`); `accountStore.ts` persists multiple saved accounts in localStorage (`pl_accounts`) and switching accounts does a hard `window.location.href` navigation. `mapRole` maps PocketBase role → frontend role (admin/manager/pos→billing/stock_entry→stock, default billing).
+- **Data flow**: pages use the `pocketbase` JS SDK against the Worker's PocketBase-compatible records API, or `customFetch('/api/custom/...')` from `src/lib/pb.ts`; form input is validated with zod `safeParse` + `firstError()`; lists render through the shared `DataTable` component.
+- **Auth/state**: `pb.authStore` is the source of truth; `authStore.svelte.ts` exposes a reactive runes mirror (`getIsAuth()`); `accountStore.ts` persists multiple saved accounts in localStorage (`pl_accounts`) and switching accounts does a hard `window.location.href` navigation. `mapRole` maps backend role → frontend role (admin/manager/pos→billing/stock_entry→stock, default billing).
 - **Printing** (`src/lib/print.ts`): `printReceipt(bill, settings)` and `printBarcode(product, settings)` follow a **four-step fallback chain**: (1) Flutter JS channel (`window.flutter_inappwebview.callHandler('FlutterPrint', ...)`) — fire-and-forget; (2) companion HTTP at `localhost:8765` — 800 ms availability probe, then POST; (3) QZ Tray raw (lazy `import('qz-tray')`, unsigned mode); (4) `window.open` + browser print dialog. `printBarcode` accepts a `copies` count; label/receipt HTML (and ESC/POS bytes for the QZ path) are built client-side.
 - **PWA is hand-rolled**: `vite-plugin-pwa` with `injectRegister: null` (the static adapter re-processes HTML, so auto-injection never runs); the manifest `<link>` and `<script src="/registerSW.js">` are hardcoded in `app.html`. Workbox rules (`vite.config.ts`): `products|categories|locations` → StaleWhileRevalidate (5 min — reference data, safe to serve stale), `stock` → **NetworkOnly** (quantities must be live to prevent overselling at POS) and `/api/custom/*` → **NetworkOnly** (billing writes, transfers, stats — stale financial data is misleading). The billing page disables checkout when offline; `OfflineIndicator.svelte` shows a fixed-bottom banner on all routes via the root layout.
-- `PB_URL` = `VITE_PB_URL` when set and not `/`, else `window.location.origin` (same-origin). Always import it from `pb.ts`, never re-derive. `VITE_PB_URL=http://localhost:8090` in `frontend/.env` for local dev.
+- `PB_URL` = `VITE_PB_URL` when set and not `/`, else `window.location.origin` (same-origin). Always import it from `pb.ts`, never re-derive. For local frontend development against the local Worker use `VITE_PB_URL=http://localhost:8787`; production builds use `VITE_PB_URL=/`.
 
 ### Companion app (`companion_app/`)
 
@@ -94,7 +105,7 @@ Query params: `GET /stats/dashboard` accepts an optional `?shop_id=` — omit it
 
 ## Data Model
 
-PocketBase collections (14; schema bootstrapped in `collections/schema.go`, serialized snapshot in `backend/pb_schema.json` — keep the two in sync):
+Durable Object SQLite tables (16; schema in `worker/migrations/0001_init.sql`, API metadata in `worker/src/pb-schema.ts`, serialized PocketBase reference in `backend/pb_schema.json`):
 
 | Collection | Purpose |
 |---|---|
@@ -115,7 +126,7 @@ PocketBase collections (14; schema bootstrapped in `collections/schema.go`, seri
 | `print_settings` | Singleton — shop info, receipt/label template toggles, QZ Tray printer names, logo |
 | `system_logs` | Application-level event log (INFO/WARNING/ERROR); pruned after 90 days |
 
-**Indexes** (all applied idempotently via the schema upgrade path): unique `idx_products_sku`, partial unique `idx_products_barcode WHERE barcode != ''`, unique `idx_stock_product_location` on `(product, location)`, `idx_movements_product_location` on `(product, location DESC)`, `idx_bills_shop_created` on `(shop, created DESC)`, unique `idx_bills_number`, unique `idx_transfers_number`, unique `idx_batches_number`, `idx_batches_location_created` on `(location, created DESC)`, `idx_logs_created` on `(created DESC)`.
+**Indexes** (created by the Worker migrations): unique `idx_products_sku`, partial unique `idx_products_barcode WHERE barcode != ''`, unique `idx_stock_product_location` on `(product, location)`, `idx_movements_product_location` on `(product, location DESC)`, `idx_bills_shop_created` on `(shop, created DESC)`, unique `idx_bills_number`, unique `idx_transfers_number`, unique `idx_batches_number`, `idx_batches_location_created` on `(location, created DESC)`, `idx_logs_created` on `(created DESC)`.
 
 Stock is keyed by `(product, location)`; uniqueness is now enforced by the DB index, and `CompleteTransfer` does update-first with a unique-mask insert for the destination stock row (returns 422 if the source has insufficient quantity).
 
@@ -123,34 +134,43 @@ Stock is keyed by `(product, location)`; uniqueness is now enforced by the DB in
 
 | Path | Purpose |
 |---|---|
-| `backend/` | Go/PocketBase app: `main.go` (routes, hooks), `handlers/` (one file per domain), `services/` (pure logic: stats, barcode PNG), `collections/schema.go` (idempotent bootstrap), `middleware/roles.go` (`RequireRole`), `pb_schema.json` (schema snapshot) |
-| `backend/pb_data/` | Live SQLite databases — do not edit |
-| `backend/pb_public/` | Built frontend served statically |
+| `worker/` | **Current production backend.** Hono Worker, `LedgerDO`, migrations, records shim, backups/restore, tests and deploy scripts |
+| `frontend/build/` | Built PWA served by the Worker's `ASSETS` binding |
+| `backend/` | Archived Go/PocketBase app (branch `old-go-backend`); kept for reference, not deployed |
+| `backend/pb_data/` | Archived PocketBase databases — do not edit |
 | `frontend/src/lib/` | `schemas.ts` (single source of truth for all types), `pb.ts` (client + `customFetch` + `mapRole`), `print.ts`, `accountStore.ts`, `authStore.svelte.ts`, `components/` (shared UI) |
 | `frontend/src/routes/` | Pages by role: `/admin`, `/manager`, `/billing`, `/stock`, `/stats` |
 | `companion_app/lib/` | Flutter app: `screens/` (web, settings, wifi wizard), `services/` (discovery, connections, TSPL, ESC/POS, print server, update, wifi switcher) |
 | `docs-site/src/content/docs/` | 17 Starlight docs pages (installation, user-guide, printers, troubleshooting) |
-| `docs/` | Companion-app setup guides (linux, windows, printers) |
-| `.github/workflows/` | 3 workflows: `release.yml` (Go backend), `build-companion.yml`, `docs.yml`; Worker deploys are manual |
-| `temp/` | Scratch notes/backups — not part of the product |
+| `docs/` | Migration records, phase verification, follow-ups, companion setup guides |
+| `.github/workflows/` | 3 workflows: `release.yml` (legacy Go backend), `build-companion.yml`, `docs.yml`; Worker deploys are manual |
+| `temp/` | Ignored scratch, local fixtures, secrets, and final snapshots — never commit |
 | `printer_ui/` | Reference label-printer firmware web UI (gitignored) |
 
 ## Development Commands
 
-### Build & run (root Makefile)
+### Worker + frontend (current)
 
 ```bash
-make run            # full build (frontend + backend + copy) then serve on :8090
-make build          # = frontend backend copy
-make frontend       # npm i && npm run build
-make backend        # cd backend && go mod tidy && go build -ldflags="-s -w" -o backend .
-make copy           # rm -rf backend/pb_public; cp -r frontend/build backend/pb_public
-make dev-frontend   # Vite dev server (hot reload) on :5173
-make clean          # remove build artifacts
-make help           # list targets
+# Build the SPA for same-origin serving
+cd frontend && npm ci && npm run check && VITE_PB_URL=/ npm run build
+
+# Local Worker + local SQLite Durable Object on :8787
+cd ../worker
+bash scripts/reset-local.sh
+npm run dev
+
+# Separate shell: import fixture and seed accounts
+node scripts/import-snapshot.mjs --url http://127.0.0.1:8787 --token local-import-token
+WORKER_URL=http://127.0.0.1:8787 IMPORT_TOKEN=local-import-token node scripts/seed-users.mjs
 ```
 
-Full-stack dev: `make dev-frontend` alongside a pre-built backend (`make backend && cd backend && ./backend serve`).
+For hot-reload frontend development, run the local Worker on `:8787` and Vite on
+`:5173` with `VITE_PB_URL=http://localhost:8787`. Manual deploy commands are in
+the Testing section below.
+
+The root `Makefile` and `backend/` targets are legacy Go-only commands; they are
+not part of the current deployment path.
 
 ### Frontend only
 
@@ -160,9 +180,10 @@ cd frontend && npm run check:watch
 cd frontend && npm run build
 ```
 
-### Backend only
+### Archived Go backend only
 
 ```bash
+# Reference/debugging only; not deployed
 cd backend && go mod tidy && go build -ldflags="-s -w" -o backend .
 cd backend && ./backend serve      # PocketBase on :8090
 ```
@@ -202,7 +223,7 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 
 ### Frontend (TypeScript/Svelte)
 
-- **Single source of truth for types**: `src/lib/schemas.ts` — zod collection schemas (snake_case, matching `backend/pb_schema.json`), `z.infer<>` TS types, form input schemas, `firstError()`. Don't define PocketBase record types elsewhere.
+- **Single source of truth for types**: `src/lib/schemas.ts` — zod collection schemas (snake_case, matching the Worker's `worker/src/pb-schema.ts` and `backend/pb_schema.json` reference), `z.infer<>` TS types, form input schemas, `firstError()`. Don't define record types elsewhere.
 - **Form pattern**: `const parsed = XFormSchema.safeParse({ ...formValues }); if (!parsed.success) { errorMsg = firstError(parsed.error); return; }` then use `parsed.data`. `z.coerce.number()` handles `<input type="number">` strings. API responses are typed via `z.infer<>` but never runtime-parsed.
 - **Shared UI primitives** (`src/lib/components/`): `DataTable.svelte` — generic `<T>` table with 3-state column sorting, built-in client pagination (`pageSize` default 25) or server pagination via `externalPage`/`externalTotalPages`, `cell`/`empty` snippets, `rowClass`, `onrowclick`. `ImprovedSidebar.svelte` — role-aware nav (menu per role, read once at init), desktop collapsible (80/260px), mobile top-bar/drawer, hosts `AccountSwitcher` + `LogoutDialog`. `FluidLayout` (content wrapper, `maxWidth` prop), `Input` (floating label), `RowsPerPageSelector`. `Pagination.svelte` exists but is currently unused — prefer `DataTable`'s built-in pagination.
 - **Runes**: Svelte 5 runes mode is enforced — write `$state`/`$derived`/`$props`, no legacy reactivity. Reactive auth goes through `authStore.svelte.ts`; non-reactive multi-account data through `accountStore.ts`.
@@ -220,10 +241,15 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 
 | File | Why it matters |
 |---|---|
-| `backend/main.go` | All route registrations + pre-delete hooks + startup schema/log prune |
-| `backend/collections/schema.go` | Idempotent schema bootstrap — the migration system |
-|`backend/handlers/billing.go`|`CreateBill`/`ReturnBill`/`DeleteBill` — the most intricate transactional logic|
-| `backend/pb_schema.json` | Serialized schema snapshot; keep in sync with `schema.go` |
+| `worker/src/index.ts` | Hono routes, auth middleware, admin/import/backup routes, scheduled handler |
+| `worker/src/ledger-do.ts` | Durable Object SQL, migrations, transactions, import/restore, export |
+| `worker/src/records.ts` | PocketBase-compatible records/file API and rules |
+| `worker/src/domain/billing.ts` | `CreateBill`/`ReturnBill`/`DeleteBill` transactional logic |
+| `worker/migrations/0001_init.sql` | Initial DO schema; add new numbered migrations, never edit applied ones |
+| `worker/src/pb-schema.ts` | Collection metadata, API fields, rules and relations |
+| `backend/main.go` | Archived Go route registrations and hooks |
+| `backend/collections/schema.go` | Archived Go schema bootstrap |
+| `backend/handlers/billing.go` | Archived Go billing implementation, kept as reference |
 | `frontend/src/lib/schemas.ts` | Single source of truth for all types/forms |
 | `frontend/src/lib/pb.ts` | `PB_URL`, `pb` singleton, `customFetch`, `mapRole` |
 | `frontend/src/lib/print.ts` | 4-step print fallback chain (889 lines) |
@@ -234,24 +260,24 @@ cd docs-site && npm run dev       # dev server at localhost:4321/PocketLedger
 | `companion_app/lib/services/escpos_printer.dart` | ESC/POS receipt printing |
 | `companion_app/lib/services/printer_discovery.dart` | Per-platform printer auto-detection |
 | `companion_app/lib/services/wifi_config_screen.dart` | Label-printer WiFi wizard (firmware quirks) |
-| `Makefile` | Build orchestration |
-| `.github/workflows/release.yml` | Backend release (tag convention `backend-v*`) |
+| `Makefile` | Legacy Go build orchestration; current builds use frontend + Worker commands |
+| `.github/workflows/release.yml` | Legacy Go backend release (tag convention `backend-v*`) |
 | `docs-site/astro.config.mjs` | Docs site config, sidebar, AI footer override |
-| `entrypoint.sh` | Container entrypoint (superuser upsert + serve) |
+| `entrypoint.sh` | Archived container entrypoint |
 
 ## Runtime/Tooling Preferences
 
-- **Go**: `go 1.26.5` (go.mod); `golang:1.26-alpine` in Dockerfile; CI `setup-go 1.26`. PocketBase pinned `v0.39.9`.
-- **Node**: **no version pin** anywhere (no `.nvmrc`/`engines`). Effective: Docker `node:25-alpine`, release CI Node 24, docs CI Node 22. Target Node 22+.
+- **Go**: archived. `go 1.26.5` and PocketBase `v0.39.9` remain only for the `old-go-backend` reference.
+- **Node**: **no version pin** anywhere (no `.nvmrc`/`engines`). Target Node 22+; Worker CI and docs currently use Node 22/24.
 - **Package manager**: **npm only** (committed lockfiles; no bun/yarn/pnpm). `frontend/.npmrc` sets `legacy-peer-deps=true` (Vite 8 peer deps) and `engine-strict=true`. `package.json` `overrides` patch CVEs in transitive deps (`serialize-javascript`, `brace-expansion`, `dompurify`, `fast-uri`, `glob`, `minimatch`, `source-map-js`) — add new deps with these constraints in mind.
 - **Flutter**: `stable` channel, SDK `>=3.3.0 <4.0.0`; `pubspec.lock` committed (CI caches keyed on it).
 - **Frontend stack**: Svelte 5.59, SvelteKit 3.4, Vite 8.3, Tailwind v4 (theme in `src/styles/theme.css`), zod 4, pocketbase client, chart.js + svelte-chartjs, lucide-svelte, date-fns, qz-tray (lazy), @zxing/browser + @zxing/library (both installed explicitly — npm won't auto-install the peer dep), canvas-confetti, clsx, tailwind-merge.
-- **CI**: workflows are build/deploy-only for the Go backend, companion app and docs. Worker deploys are manual (`npm run deploy:staging` / `npm run deploy`); no GitHub–Cloudflare connection. No contract suite runs in CI.
+- **CI**: workflows remain for the archived Go backend, companion app and docs. Worker deploys are manual (`npm run deploy:staging` / `npm run deploy` / `npm run deploy:rehearsal`); no GitHub–Cloudflare connection. No contract suite runs in CI.
 - **Camera barcode scanning** (`BarcodeScanner.svelte`) needs HTTPS or `localhost`; `@zxing/browser` is iOS-only fallback (Android uses native `BarcodeDetector`).
 
 ## Testing & QA
 
-- **Two backends, one contract.** The Go backend is the reference; `worker/` is the Cloudflare rewrite. The parity tests live in `worker/test/` and are the only real automated suite. There are zero Go `_test.go` files. `companion_app/test/widget_test.dart` is a stale Flutter template counter test that does **not** run against current `lib/`.
+- **Worker is production; Go is the archived reference.** The parity tests live in `worker/test/` and are the only real automated suite. The Go implementation is preserved on `old-go-backend` and below `backend/`; it is not deployed. There are zero Go `_test.go` files. `companion_app/test/widget_test.dart` is a stale Flutter template counter test that does **not** run against current `lib/`.
 - **Contract suite** (`worker/test/contract`, 117 tests) drives any PocketBase-compatible HTTP endpoint via `PB_URL`: every custom route, collection rule, auth flow, file upload, barcode, stats query, and error envelope. It is mutating and must run against a disposable **local Worker** fixture, not staging or production.
 - **Phase 2 suite** (`worker/test/phase2`, 21 tests) covers the rewritten custom handlers, role matrix, transaction rollbacks, refund math, and concurrent last-unit billing. Run it against the same local fixture.
 
@@ -290,7 +316,7 @@ PB_URL=http://127.0.0.1:8787 npm run test:smoke
 | Contract suite (117) | Local Worker | Functional parity; resettable data; no Cloudflare row budget |
 | Phase 2 suite (21) | Local Worker | Same fixture |
 | Contract against Go reference | Local Go/PocketBase `:18090` | Golden verification only |
-| Read-only smoke (6 tests) | Staging | `PB_URL=https://… npm run test:smoke`; login each role, lists, dashboard, print settings/logo, barcode PNG; no writes |
+| Read-only smoke (6 tests) | Staging or production | `PB_URL=https://… npm run test:smoke`; login each role, lists, dashboard, print settings/logo, barcode PNG; no writes |
 | Final snapshot rehearsal | Rehearsal Worker | Import snapshot, seed test users, reconcile, then `PB_URL=… npm run test:smoke` |
 | Maintenance/R2 check | Staging | `POST /api/admin/maintenance`; verify the R2 key and export size |
 | Assets/SPA/PWA/device | Staging | HTTPS, deep links, service worker, camera, companion prints, QZ Tray |
@@ -301,18 +327,18 @@ No contract test requires staging. Staging is only for deployment-level and brow
 
 The importer skips `users`. Production accounts must reuse the snapshot's user IDs (`users-template.mjs` + `provision-users.mjs`) or `created_by` references dangle and POS historical bills disappear. `SMOKE_ACCOUNTS_FILE` supplies real role credentials to `test:smoke`; never seed test users in production.
 
-- **Do not run the full contract suite against staging as routine CI.** It creates records, performs full-table count/dashboard scans, and can exhaust the account-wide 5M/day Durable Objects free-tier row-read limit; a full staging run has done so here. That limit is **account-wide**, so staging test load can block production DO requests on the same account.
+- **Do not run the full contract suite against staging as routine CI.** It creates records and performs full-table count/dashboard scans. The account is now Workers Paid, so the old 5M/day free-tier outage is no longer the constraint, but the suite is still mutating and unnecessary on staging.
 - Staging is for deployment acceptance, not functional parity: real TLS/domain, Workers Assets, encrypted secrets and bindings, real R2/cron, platform limits, cold starts, PWA/browser behaviour, and device printing. The contract suite cannot verify any of those.
-- Production is never a test target. Do not run mutating tests or full-table reports against it during cutover or store hours.
-- If the account remains on Workers Free, keep staging on a **separate account**; upgrading to Workers Paid removes the daily cliff but does not make routine full-suite staging runs necessary.
+- Production is never a test target. Do not run mutating tests or full-table reports against it during store hours.
+- The Cloudflare account is on Workers Paid. Keep the full suite off staging anyway; the suite is mutating and adds no deployment coverage.
 
 ### Other QA gates
 
 - `cd frontend && npm run check` (svelte-check/tsc, strict) and `npm run build` (catches prerender/dynamic-route breakage).
-- `cd backend && go build ./...` + `go vet ./...`.
+- Archived Go reference only: `cd backend && go build ./...` + `go vet ./...`.
 - `cd worker && npm run typecheck`; `npx wrangler deploy --dry-run` validates bundle/bindings.
 - `cd companion_app && flutter analyze`.
 - **Worker deploys are manual** from `worker/` after frontend check/build and Worker typecheck: `npm run deploy:staging` (`plstaging.yzlabs.dev`), `npm run deploy:rehearsal` (`pocketledger-rehearsal.adithyaselvam1102.workers.dev`, empty DO for the final snapshot), or `npm run deploy` (`mygarments.yzlabs.dev`). There is no GitHub–Cloudflare integration and no deploy workflow.
 - **Backups are restorable.** Admin-only `/admin/backups` lists/creates/downloads R2 NDJSON backups and restores one in place with a typed `RESTORE` confirmation, a `pre-restore-*` safety export, blocked writes during staging, and one atomic transaction. `scripts/restore-export.mjs` restores into an empty Worker/DO. Both include users and password hashes. Same-DO time travel uses Durable Object SQLite PITR (30 days).
-- **UI and printing remain manual**: `make run` plus a real browser/companion device for billing → stock deduction, transfers, receipt/label printing, camera scanning, and PWA updates.
-- If adding tests: backend services/handlers can use a temp/in-memory PocketBase app (never `backend/pb_data/`); the companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written (real discovery, HTTP server, timers in `initState`).
+- **UI and printing remain manual**: local Worker + frontend (or staging/production) plus a real browser/companion device for billing → stock deduction, transfers, receipt/label printing, camera scanning, and PWA updates.
+- If adding tests: use the local Worker fixture for Worker code; the archived Go handlers can use a temp PocketBase app (never `backend/pb_data/`). The companion app's `HomeScreen`/`WebScreen` are not widget-test-friendly as written.

@@ -1,23 +1,26 @@
 ---
 title: Getting Started
-description: Overview of PocketLedger and how to deploy it for your business.
+description: Overview of PocketLedger and how to use the hosted app.
 ---
 
-PocketLedger is a two-tier web app: a **Go/PocketBase backend** that handles the database, auth, and REST API, and a **SvelteKit PWA frontend** that runs in any browser or as an installable app on Android, Windows, and Linux.
+PocketLedger is a **hosted web app** for billing, inventory and thermal printing.
+The backend runs on Cloudflare Workers with one SQLite-backed Durable Object;
+the frontend is a SvelteKit PWA. A separate **Flutter companion app** bridges the
+browser to your local USB/TCP printers.
 
-A separate **Flutter companion app** runs locally on your device to bridge the cloud backend to your LAN printers.
+There is no VPS, Go binary, PocketBase process or external SQL database to run.
 
 ## Architecture at a glance
 
 ```
           ┌─────────────────────────────────┐
-          │   PocketLedger Backend          │
-          │   Go + PocketBase (SQLite)      │
-          │   Hosted on your server / VPS   │
+          │   Cloudflare Worker             │
+          │   Hono + LedgerDO (SQLite)      │
+          │   https://mygarments.yzlabs.dev │
           └────────────┬────────────────────┘
-                       │ HTTPS REST API
+                       │ HTTPS API
           ┌────────────▼────────────────────┐
-          │   SvelteKit PWA (browser / PWA) │
+          │   SvelteKit PWA                 │
           │   Billing · Inventory · Reports │
           └────────────┬────────────────────┘
                        │ localhost:8765 or JS channel
@@ -34,62 +37,56 @@ A separate **Flutter companion app** runs locally on your device to bridge the c
           └─────────────────────────────────┘
 ```
 
-## Prerequisites
+## Using the hosted app
 
-- A server or VPS to host the backend (Linux recommended). The pre-built binary is self-contained — no external database or runtime needed.
-- A domain or static IP so the PWA can reach the backend over HTTPS (required for camera barcode scanning on Android).
-- Optionally: one or both TVS thermal printers connected via USB or the local network.
+1. Open `https://mygarments.yzlabs.dev` in a modern browser.
+2. Sign in with the account provided by your administrator.
+3. On Android, install the PWA from the browser menu if you want an app icon.
+4. Install the companion app on any device that prints (see below).
 
-## Deployment steps
+The app is same-origin: the Worker serves both the SPA and `/api/*`.
 
-### 1. Run the backend
+## Accounts and roles
 
-Download the latest release binary for your platform from [GitHub Releases](https://github.com/aadhii-yz/PocketLedger/releases), then:
-
-```bash
-chmod +x pocketledger
-./pocketledger serve --http 0.0.0.0:8090
-```
-
-The first launch opens the PocketBase admin UI at `http://localhost:8090/_/`. Create your superadmin account there.
-
-For production, put it behind a reverse proxy (nginx/Caddy) with TLS.
-
-### 2. Bootstrap the schema
-
-On first launch PocketLedger automatically creates all database collections (products, stock, bills, etc.) and seeds a default Warehouse and Shop location. No manual migration needed.
-
-### 3. Create users
-
-In the PocketBase admin UI → **Collections → users**, create accounts with the appropriate role:
+An existing admin creates staff accounts in **Admin → Users**. Each account has
+one of these roles:
 
 | Role | Access |
 |---|---|
-| `admin` | Full access, system logs, user management |
+| `admin` | Users, system logs, backups, full access |
 | `manager` | Reports, stock, billing, locations, users |
-| `stock_entry` | Inventory adjustments and transfers only |
+| `stock_entry` | Inventory adjustments and transfers |
 | `pos` | Billing at their assigned shop only |
 
-For `pos` users, set the `assigned_shop` field to the location they operate at.
+For `pos` users, set the **Assigned shop**. The backend enforces that shop for
+direct record creation and the UI scopes the billing page to it.
 
-### 4. Install the companion app (if using printers)
+Passwords are reset from **Admin → Users** using the key icon on the user row.
 
-See the platform-specific guides:
+## Install the companion app (printing)
+
+Browsers cannot open USB devices or raw TCP sockets, so printing uses the
+companion app:
+
 - [Linux installation](/PocketLedger/installation/linux/)
 - [Windows installation](/PocketLedger/installation/windows/)
 - [Android installation](/PocketLedger/installation/android/)
 
-### 5. Open the app
+Enter the hosted PocketLedger URL in the companion app's **Settings** tab, then
+use **Save & Open App**. The same app can run alongside a normal browser and
+expose `http://localhost:8765` for browser-based printing.
 
-Navigate to your backend URL in any browser, or open it in the companion app's built-in WebView. Log in with the account you created, and you'll be routed to the dashboard for your role.
+## Operator notes
 
-## User roles overview
+The app is operated from the repository, not from this docs site:
 
-| Role | Dashboard | What they do |
-|---|---|---|
-| `admin` | `/admin` | View system logs, manage users |
-| `manager` | `/manager` | Reports, all stock operations, user/location management |
-| `stock_entry` | `/stock` | Inventory adjustments, products, transfers |
-| `pos` | `/billing` | Create bills at their assigned shop |
+- Worker source, migrations, tests and deploy commands: `worker/README.md`
+- Branch layout: `master` is the Worker; `old-go-backend` is the archived
+  Go/PocketBase implementation
+- Production deploy is manual with `wrangler`; there is no GitHub–Cloudflare
+  integration
+- Backups are managed in the app at **Admin → Backups** and by the nightly R2
+  export
 
-All roles share the stats overview at `/stats`.
+If you are running a private instance, see the repository README for local
+Worker development and deployment. There is no PocketBase admin panel.

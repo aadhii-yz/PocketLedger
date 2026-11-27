@@ -97,6 +97,6 @@ The companion app sends TSPL with `SIZE 50 mm, 30 mm` (50×30 mm label). If your
 `GET /api/custom/barcode/{productId}` requires auth. If the barcode image doesn't appear on the label, check that:
 1. The product has a barcode value set
 2. The auth token is still valid (re-login if expired)
-3. The backend server is reachable
+3. The hosted PocketLedger Worker is reachable
 
-You can test directly: `curl -H "Authorization: Bearer TOKEN" https://your-app.example.com/api/custom/barcode/PRODUCT_ID`.
+You can test directly: `curl -H "Authorization: <token>" https://mygarments.yzlabs.dev/api/custom/barcode/PRODUCT_ID`.

@@ -74,7 +74,7 @@ The label printer also supports **WiFi auto-detect** — if no USB match is foun
 ## 5. First-time app configuration
 
 1. Open the companion app → **Settings tab**
-2. Enter the **PocketLedger URL** (e.g. `https://your-app.pockethost.io`)
+2. Enter the **PocketLedger URL** (e.g. `https://mygarments.yzlabs.dev`)
 3. Click **Save & Open App** — the built-in WebView loads the PWA
 4. Printer status cards update automatically as devices are detected
 
